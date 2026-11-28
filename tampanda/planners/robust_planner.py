@@ -141,7 +141,7 @@ class RobustPlanner:
 
         # 3. Via-HOME: solve IK for goal, decompose via HOME
         if self.home_q is not None and self.strategy in ("via_home", "combined"):
-            start_config = self.env.data.qpos[:7].copy()
+            start_config = self.env.data.qpos[:self.env.ndof].copy()
             goal_config  = self._solve_ik(
                 target_pos, target_quat, dt, max_ik_retries
             )
@@ -197,7 +197,7 @@ class RobustPlanner:
               pose that may avoid collisions near the target.
         """
         env          = self.env
-        start_config = env.data.qpos[:7].copy()
+        start_config = env.data.qpos[:env.ndof].copy()
         lo = self.joint_limits_low
         hi = self.joint_limits_high
         neutral = (lo + hi) / 2.0
@@ -211,17 +211,17 @@ class RobustPlanner:
             seeds.append(self.home_q)
 
         for seed in seeds:
-            env.data.qpos[:7] = seed
+            env.data.qpos[:env.ndof] = seed
             mujoco.mj_forward(env.model, env.data)
             env.ik.update_configuration(env.data.qpos)
 
             env.ik.set_target_position(target_pos, target_quat)
             if env.ik.converge_ik(dt):
-                goal_config = env.ik.configuration.q[:7].copy()
-                env.data.qpos[:7] = start_config
+                goal_config = env.ik.configuration.q[:env.ndof].copy()
+                env.data.qpos[:env.ndof] = start_config
                 mujoco.mj_forward(env.model, env.data)
                 return goal_config
 
-        env.data.qpos[:7] = start_config
+        env.data.qpos[:env.ndof] = start_config
         mujoco.mj_forward(env.model, env.data)
         return None

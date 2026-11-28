@@ -38,6 +38,11 @@ _ASSETS_DIR = (
 #: :class:`SceneBuilder` when building Panda arm scenes.
 PANDA_BASE_XML = _ASSETS_DIR / "base_panda.xml"
 
+#: Path to the bundled AgileX PiPER X base XML.
+PIPERX_BASE_XML = (
+    Path(__file__).parent.parent / "environments" / "assets" / "agilex_piper_x" / "base_piper_x.xml"
+)
+
 #: Path to the bundled differential-drive mobile robot base XML.  Pass this
 #: to :class:`SceneBuilder` when building navigation scenes.
 DIFFBOT_BASE_XML = (

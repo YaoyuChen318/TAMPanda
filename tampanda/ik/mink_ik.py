@@ -14,7 +14,7 @@ from tampanda.core.base_ik import BaseIK
 class MinkIK(BaseIK):
     """Inverse kinematics solver using the MINK library."""
 
-    def __init__(self, model, data, target_name: str = "target"):
+    def __init__(self, model, data, target_name: str = "target", frame_name: str = "attachment_site"):
         self.model = model
         self.data = data
         self.aux_tasks = []
@@ -25,6 +25,7 @@ class MinkIK(BaseIK):
         self.ee_task = None
         self.posture_task = None
         self.target_name = target_name
+        self.frame_name = frame_name
 
         self.configuration = mink.Configuration(model)
 
@@ -37,7 +38,7 @@ class MinkIK(BaseIK):
     def set_ee_task(self, task=None):
         if task is None:
             self.ee_task = mink.FrameTask(
-                frame_name="attachment_site",
+                frame_name=self.frame_name,
                 frame_type="site",
                 position_cost=1.0,
                 orientation_cost=1.0,

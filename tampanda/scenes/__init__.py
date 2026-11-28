@@ -7,6 +7,7 @@ from tampanda.scenes.builder import (
     ArmSceneBuilder,
     MobileSceneBuilder,
     PANDA_BASE_XML,
+    PIPERX_BASE_XML,
     DIFFBOT_BASE_XML,
 )
 from tampanda.scenes.registry import AssetRegistry
@@ -34,6 +35,7 @@ __all__ = [
     "ArmSceneBuilder",
     "MobileSceneBuilder",
     "PANDA_BASE_XML",
+    "PIPERX_BASE_XML",
     "DIFFBOT_BASE_XML",
     "AssetRegistry",
     "SceneReloader",

@@ -16,9 +16,6 @@ if TYPE_CHECKING:
     from tampanda.environments.franka_env import FrankaEnvironment
     from tampanda.scenes.builder import SceneBuilder
 
-# Number of robot DOF to preserve: 7 arm joints + 2 finger joints.
-_ROBOT_NDOF = 9
-
 
 class SceneReloader:
     """Rebuilds a scene while carrying physics state across the reload.
@@ -41,15 +38,16 @@ class SceneReloader:
         """Capture the full dynamics state of an environment.
 
         Returns a dict with:
-          - ``robot_qpos``: arm + finger joint positions (9-vector)
-          - ``robot_qvel``: arm + finger joint velocities (9-vector)
+          - ``robot_qpos``: arm + finger joint positions
+          - ``robot_qvel``: arm + finger joint velocities
           - ``robot_ctrl``: full actuator control vector
           - ``objects``:    mapping of body name → {qpos, qvel} for every
                             free-joint body in the scene
         """
+        n_robot = len(env.home_qpos)
         state: dict = {
-            "robot_qpos": env.data.qpos[:_ROBOT_NDOF].copy(),
-            "robot_qvel": env.data.qvel[:_ROBOT_NDOF].copy(),
+            "robot_qpos": env.data.qpos[:n_robot].copy(),
+            "robot_qvel": env.data.qvel[:n_robot].copy(),
             "robot_ctrl": env.data.ctrl.copy(),
             "objects": {},
         }
@@ -75,7 +73,7 @@ class SceneReloader:
         Bodies present in the new scene but absent from the snapshot keep
         the positions they were given at construction time.
         """
-        n_robot = min(_ROBOT_NDOF, env.model.nq)
+        n_robot = min(len(state["robot_qpos"]), len(env.home_qpos), env.model.nq)
         env.data.qpos[:n_robot] = state["robot_qpos"][:n_robot]
         env.data.qvel[:n_robot] = state["robot_qvel"][:n_robot]
         n_ctrl = min(len(state["robot_ctrl"]), env.model.nu)

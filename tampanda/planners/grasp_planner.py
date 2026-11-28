@@ -18,13 +18,13 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import List, Optional
 
+from tampanda.robots import PANDA
 
 # Fingertip contact centre offset from attachment_site along hand +Z (metres).
-GRASP_CONTACT_OFFSET: float = 0.0137
+GRASP_CONTACT_OFFSET: float = PANDA.gripper.contact_offset
 
 # Distance from attachment_site to the lowest finger geom bottom (metres).
-# Measured empirically with the Panda hand: 0.0226 m.
-FINGER_TIP_BELOW: float = 0.0226
+FINGER_TIP_BELOW: float = PANDA.gripper.fingertip_below
 
 # Hand capsule radius in body-Z / body-X directions (from hand_capsule geom).
 # Used for table-clearance checks in front-approach candidates.
@@ -111,7 +111,7 @@ class GraspPlanner:
     """
 
     # Maximum gripper opening — true Franka hardware limit.
-    MAX_GRIPPER_WIDTH: float = 0.08
+    MAX_GRIPPER_WIDTH: float = PANDA.gripper.max_opening
 
     def __init__(
         self,

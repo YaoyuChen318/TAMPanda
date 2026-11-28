@@ -50,8 +50,8 @@ class PickPlaceExecutor:
         retreat_step_size: Joint-space step for post-place retreat.
         max_plan_iters: RRT max iterations for each planning call.
         arm_settle_vel: qvel norm threshold — arm considered settled below this.
-        gripper_start_vel: qvel[7] threshold — gripper started closing above this.
-        gripper_stop_vel: qvel[7] threshold — gripper fully closed below this.
+        gripper_start_vel: finger velocity threshold — gripper started closing above this.
+        gripper_stop_vel: finger velocity threshold — gripper fully closed below this.
         settle_steps: Extra physics steps after wait_idle finishes.
         use_attachment: If True, kinematically attach the object to the EE during
             lift and place so it cannot slip.  Detached before gripper opens.
@@ -89,9 +89,7 @@ class PickPlaceExecutor:
         self.settle_steps       = settle_steps
         self.use_attachment     = use_attachment
 
-        self._ee_site_id = mujoco.mj_name2id(
-            env.model, mujoco.mjtObj.mjOBJ_SITE, "attachment_site"
-        )
+        self._ee_site_id = env.tcp_site_id
         self._last_grasp_quat: Optional[np.ndarray] = None
 
     # ------------------------------------------------------------------
@@ -303,7 +301,7 @@ class PickPlaceExecutor:
         for _ in range(max_steps):
             self.env.controller.step()
             self.env.step()
-            if np.linalg.norm(self.env.data.qvel[:7]) < self.arm_settle_vel:
+            if np.linalg.norm(self.env.data.qvel[:self.env.ndof]) < self.arm_settle_vel:
                 return
 
     def _wait_gripper_closed(self, max_steps: int = 1000):
@@ -312,7 +310,7 @@ class PickPlaceExecutor:
         for _ in range(max_steps):
             self.env.controller.step()
             self.env.step()
-            vel = abs(self.env.data.qvel[7])
+            vel = abs(self.env.data.qvel[self.env.finger_dofadr[0]])
             if not started:
                 if vel > self.gripper_start_vel:
                     started = True

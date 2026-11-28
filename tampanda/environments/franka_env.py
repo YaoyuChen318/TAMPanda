@@ -11,6 +11,7 @@ from typing import Optional, List, Tuple
 from tampanda.core.robot_arm_env import RobotArmEnvironment
 from tampanda.ik.mink_ik import MinkIK
 from tampanda.ik.frantik_ik import FrantikIK
+from tampanda.robots import PANDA
 from tampanda.controllers.position_controller import PositionController, ControllerStatus
 from tampanda.utils.rate_limiter import RateLimiter
 
@@ -49,29 +50,30 @@ def _mat2quat(mat: np.ndarray) -> np.ndarray:
 class FrankaEnvironment(RobotArmEnvironment):
     """Environment for Franka Emika Panda robot simulation."""
 
-    HOME_QPOS = np.array([0.0, 0.0, 0.0, -1.57079, 0.0, 1.57079, -0.7853, 0.04, 0.04])
+    spec = PANDA
+    HOME_QPOS = PANDA.home_qpos
 
     def __init__(self, path: str, rate: float = 200.0, collision_bodies: Optional[List[str]] = None,
                  ik_solver: str = "mink"):
         self.model = mujoco.MjModel.from_xml_path(path)
         self.data = mujoco.MjData(self.model)
-        # "mink" (numerical, default) or "frantik" (analytical, Franka Panda only)
+        self._bind_robot()
+        if ik_solver not in self.spec.ik_solvers:
+            raise ValueError(f"Unknown ik_solver '{ik_solver}', expected one of {self.spec.ik_solvers}")
         if ik_solver == "mink":
-            self.ik = MinkIK(self.model, self.data)
-        elif ik_solver == "frantik":
-            self.ik = FrantikIK(self.model, self.data)
+            self.ik = MinkIK(self.model, self.data, frame_name=self.spec.tcp_site)
         else:
-            raise ValueError(f"Unknown ik_solver '{ik_solver}', expected 'mink' or 'frantik'")
-        self.controller = PositionController(self.model, self.data)
+            self.ik = FrantikIK(self.model, self.data)
+        self.controller = PositionController(
+            self.model, self.data, ndof=self.ndof, gripper_ctrl=self.gripper_ctrl,
+            gripper_open=self.spec.gripper_open_ctrl, gripper_close=self.spec.gripper_close_ctrl,
+        )
         
         # List of body names to check for collisions
         if collision_bodies is not None:
             self.collision_bodies = collision_bodies
         else:
-            self.collision_bodies = [
-                "link0", "link1", "link2", "link3", "link4", "link5", "link6", "link7",
-                "hand", "right_finger", "left_finger"
-            ]
+            self.collision_bodies = list(self.spec.bodies)
         
         # Cache body IDs for fast collision checking (converted to set for O(1) lookup)
         self._collision_body_ids = set(
@@ -103,9 +105,10 @@ class FrankaEnvironment(RobotArmEnvironment):
                 self.model.geom_conaffinity[geom_id] = 1
                 self.model.geom_margin[geom_id] = _ARM_COLLISION_MARGIN
 
-        # Set initial position (7 arm joints + 2 finger joints)
-        self.data.qpos[:9] = self.HOME_QPOS
-        self.data.ctrl[:8] = np.array([0, 0, 0, -1.57079, 0, 1.57079, -0.7853, 255])
+        n = self.ndof
+        self.data.qpos[:len(self.HOME_QPOS)] = self.HOME_QPOS
+        self.data.ctrl[:n] = self.spec.home_q
+        self.data.ctrl[self.gripper_ctrl] = self.spec.gripper_open_ctrl
         self.ik.update_configuration(self.data.qpos)
         self.initial_ctrl = self.data.ctrl.copy()
         self.initial_qpos = self.data.qpos.copy()
@@ -117,9 +120,7 @@ class FrankaEnvironment(RobotArmEnvironment):
 
         # Object attachment state (for kinematic gripper-object coupling)
         self._attached: Optional[dict] = None
-        self._ee_site_id: int = mujoco.mj_name2id(
-            self.model, mujoco.mjtObj.mjOBJ_SITE, "attachment_site"
-        )
+        self._ee_site_id: int = self.tcp_site_id
 
         # Held-body collision state: positions a held object at the EE during
         # every is_collision_free call so RRT* sees it as part of the arm.
@@ -159,8 +160,8 @@ class FrankaEnvironment(RobotArmEnvironment):
 
     def reset_arm_to_home(self):
         """Reset only the arm joints to the home configuration, leaving object poses unchanged."""
-        self.data.qpos[:9] = self.HOME_QPOS
-        self.data.qvel[:9] = 0.0
+        self.data.qpos[:len(self.HOME_QPOS)] = self.HOME_QPOS
+        self.data.qvel[:len(self.HOME_QPOS)] = 0.0
         self.ik.update_configuration(self.data.qpos)
         mujoco.mj_forward(self.model, self.data)
 
@@ -236,7 +237,7 @@ class FrankaEnvironment(RobotArmEnvironment):
         qpos_save = self.data.qpos.copy()
         qvel_save = self.data.qvel.copy()
 
-        self.data.qpos[:7] = configuration
+        self.data.qpos[:self.ndof] = configuration
         self.data.qvel[:] = 0.0
         mujoco.mj_forward(self.model, self.data)
         if self._collision_held_body is not None:
@@ -253,8 +254,8 @@ class FrankaEnvironment(RobotArmEnvironment):
 
     def is_collision_free_no_restore(self, configuration: np.ndarray) -> bool:
         """Check collision without saving/restoring state. Faster for batch checks."""
-        self.data.qpos[:7] = configuration
-        self.data.qvel[:7] = 0.0
+        self.data.qpos[:self.ndof] = configuration
+        self.data.qvel[:self.ndof] = 0.0
         mujoco.mj_forward(self.model, self.data)
         if self._collision_held_body is not None:
             self._apply_collision_held_body()
@@ -599,9 +600,9 @@ class FrankaEnvironment(RobotArmEnvironment):
         self.data.qvel[:] = 0.0
         result = []
         for wp in traj:
-            self.data.qpos[:7] = wp
+            self.data.qpos[:self.ndof] = wp
             mujoco.mj_forward(self.model, self.data)
-            result.append(wp + self.data.qfrc_bias[:7] / _EFF_KP)
+            result.append(wp + self.data.qfrc_bias[:self.ndof] / _EFF_KP)
 
         self.data.qpos[:] = qpos_save
         self.data.qvel[:] = qvel_save
@@ -618,10 +619,10 @@ class FrankaEnvironment(RobotArmEnvironment):
         advance condition is delta-independent of gravity magnitude.
 
         Args:
-            goal_q: Target joint configuration (7-DOF).
+            goal_q: Target arm joint configuration.
             step_size: Interpolation step size in joint space (radians).
         """
-        start = self.data.qpos[:7].copy()
+        start = self.data.qpos[:self.ndof].copy()
         waypoints = self.controller.interpolate_linear_points(start, goal_q, step_size)
         traj = self._compensate_trajectory(waypoints)
         self.controller.follow_trajectory(traj, waypoints=waypoints)
@@ -636,10 +637,10 @@ class FrankaEnvironment(RobotArmEnvironment):
         qvel_save = self.data.qvel.copy()
         ctrl_save = self.data.ctrl.copy()
 
-        self.data.qpos[:7] = goal_q
+        self.data.qpos[:self.ndof] = goal_q
         self.data.qvel[:] = 0.0
         mujoco.mj_forward(self.model, self.data)
-        e_ss = self.data.qfrc_bias[:7] / _EFF_KP
+        e_ss = self.data.qfrc_bias[:self.ndof] / _EFF_KP
 
         self.data.qpos[:] = qpos_save
         self.data.qvel[:] = qvel_save

@@ -1,6 +1,6 @@
 """Worker pool for parallel MuJoCo collision checking.
 
-Each worker owns a private FrankaEnvironment instance so MuJoCo state is
+Each worker owns a private robot environment instance so MuJoCo state is
 never shared between processes.
 
 Scene state (object positions, held body, collision exceptions) is sent once
@@ -22,7 +22,7 @@ import mujoco
 _env            = None
 _steps: int     = 5
 _order: np.ndarray = None
-_scene_qpos: np.ndarray = None   # cached object positions (qpos[7:])
+_scene_qpos: np.ndarray = None   # cached non-arm qpos
 _scene_held     = None            # cached _collision_held_body dict
 _scene_exc      = None            # cached _collision_exception_ids set
 
@@ -42,10 +42,11 @@ def _make_binary_order(steps: int) -> np.ndarray:
     return np.array(order, dtype=np.int32)
 
 
-def _worker_init(xml_path: str, collision_check_steps: int) -> None:
+def _worker_init(env_class, xml_path: str, collision_check_steps: int) -> None:
     global _env, _steps, _order
-    from tampanda.environments.franka_env import FrankaEnvironment
-    _env = FrankaEnvironment(xml_path)
+    if env_class is None:
+        from tampanda.environments.franka_env import FrankaEnvironment as env_class
+    _env = env_class(xml_path)
     _steps = collision_check_steps
     _order = _make_binary_order(collision_check_steps)
 
@@ -57,7 +58,7 @@ def _worker_init(xml_path: str, collision_check_steps: int) -> None:
 def _set_scene_task(snapshot: dict) -> None:
     """Cache snapshot in this worker process and restore MuJoCo state."""
     global _scene_qpos, _scene_held, _scene_exc
-    _scene_qpos = snapshot["qpos"][7:].copy()   # object positions only
+    _scene_qpos = snapshot["qpos"][_env.ndof:].copy()   # everything but the arm
     _scene_held = snapshot["held_body"]
     _scene_exc  = snapshot["exception_ids"]
     _env.data.qpos[:] = snapshot["qpos"]
@@ -73,7 +74,7 @@ def _set_scene_task(snapshot: dict) -> None:
 
 def _check_single_config_task(config: np.ndarray) -> bool:
     """Check one arm configuration using cached scene state."""
-    _env.data.qpos[7:] = _scene_qpos   # reset objects (held body may drift)
+    _env.data.qpos[_env.ndof:] = _scene_qpos   # reset objects (held body may drift)
     _env._collision_held_body    = _scene_held
     _env._collision_exception_ids = _scene_exc
     return _env.is_collision_free_no_restore(config)
@@ -88,7 +89,7 @@ def _check_edge_task(args: tuple) -> bool:
     env._collision_held_body    = _scene_held
     env._collision_exception_ids = _scene_exc
     for idx in _order:
-        env.data.qpos[7:] = _scene_qpos   # reset objects before each check
+        env.data.qpos[env.ndof:] = _scene_qpos   # reset objects before each check
         config = c1 + (idx * inv) * delta
         if not env.is_collision_free_no_restore(config):
             return False
@@ -111,6 +112,8 @@ class CollisionWorkerPool:
         xml_path: Path to the scene XML (must remain on disk while pool is alive).
         n_workers: Number of worker processes to spawn.
         collision_check_steps: Intermediate configs per edge (binary subdivision).
+        env_class: Environment class the workers load ``xml_path`` with
+            (default FrankaEnvironment).
     """
 
     def __init__(
@@ -118,12 +121,13 @@ class CollisionWorkerPool:
         xml_path: str,
         n_workers: int = 4,
         collision_check_steps: int = 5,
+        env_class=None,
     ) -> None:
         ctx = mp.get_context("spawn")
         self._pool = ctx.Pool(
             n_workers,
             initializer=_worker_init,
-            initargs=(xml_path, collision_check_steps),
+            initargs=(env_class, xml_path, collision_check_steps),
         )
         self.n_workers = n_workers
         self.collision_check_steps = collision_check_steps

@@ -8,6 +8,7 @@ from tampanda.environments.assets import (
     SCENE_MAMO,
     SCENE_TEST,
     SCENE_MJX,
+    SCENE_PIPERX,
 )
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "SCENE_MAMO",
     "SCENE_TEST",
     "SCENE_MJX",
+    "SCENE_PIPERX",
 ]

@@ -63,8 +63,8 @@ class FeasibilityRRT:
         self.goal_sample_rate = 0.1
         self.search_radius    = 0.5
 
-        self.joint_limits_low  = environment.model.jnt_range[:7, 0].copy()
-        self.joint_limits_high = environment.model.jnt_range[:7, 1].copy()
+        self.joint_limits_low  = environment.model.jnt_range[:environment.ndof, 0].copy()
+        self.joint_limits_high = environment.model.jnt_range[:environment.ndof, 1].copy()
 
     # ------------------------------------------------------------------
     # Binary subdivision order (class-level cache, keyed by steps)
@@ -293,7 +293,7 @@ class FeasibilityRRT:
 
         Mirrors RRTStar.plan_to_pose exactly so callers are interchangeable.
         """
-        start_config = self.env.data.qpos[:7].copy()
+        start_config = self.env.data.qpos[:self.env.ndof].copy()
 
         if hasattr(self.env.ik, "solve_all"):
             # multi-solution IK: try distinct goals instead of re-seeding
@@ -302,7 +302,7 @@ class FeasibilityRRT:
                 path = self.plan(start_config, goal_config, max_iterations)
                 if path is not None:
                     q = self.env.data.qpos.copy()
-                    q[:7] = goal_config
+                    q[:self.env.ndof] = goal_config
                     self.env.ik.update_configuration(q)
                     return path
             return None
@@ -314,14 +314,14 @@ class FeasibilityRRT:
                 neutral  = (self.joint_limits_low + self.joint_limits_high) / 2.0
                 alpha    = 0.3 * attempt
                 fallback = (1.0 - alpha) * start_config + alpha * neutral
-                self.env.data.qpos[:7] = fallback
+                self.env.data.qpos[:self.env.ndof] = fallback
                 mujoco.mj_forward(self.env.model, self.env.data)
                 self.env.ik.update_configuration(self.env.data.qpos)
 
             self.env.ik.set_target_position(target_pos, target_quat)
             if self.env.ik.converge_ik(dt):
-                goal_config = self.env.ik.configuration.q[:7].copy()
-                self.env.data.qpos[:7] = start_config
+                goal_config = self.env.ik.configuration.q[:self.env.ndof].copy()
+                self.env.data.qpos[:self.env.ndof] = start_config
                 mujoco.mj_forward(self.env.model, self.env.data)
                 # Continue to next IK seed if planning fails — different seeds
                 # produce different joint-space goals with different reachability.
@@ -329,7 +329,7 @@ class FeasibilityRRT:
                 if path is not None:
                     return path
 
-        self.env.data.qpos[:7] = start_config
+        self.env.data.qpos[:self.env.ndof] = start_config
         mujoco.mj_forward(self.env.model, self.env.data)
         return None
 

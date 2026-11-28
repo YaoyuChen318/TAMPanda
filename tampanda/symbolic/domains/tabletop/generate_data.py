@@ -319,8 +319,8 @@ def _validate_pick(
         env.set_collision_exceptions(list(set((ignored_objects or []) + [target_obj])))
 
         # Reset robot to home
-        env.data.qpos[:8] = env.initial_qpos[:8]
-        env.data.ctrl[:8] = env.initial_ctrl[:8]
+        env.data.qpos[:env.ndof + 1] = env.initial_qpos[:env.ndof + 1]
+        env.data.ctrl[:env.ndof + 1] = env.initial_ctrl[:env.ndof + 1]
         env.controller.stop()
         mujoco.mj_forward(env.model, env.data)
         env.ik.update_configuration(env.data.qpos)
@@ -547,8 +547,8 @@ def _check_pick_no_drop(
         env.controller.stop()
 
         # Reset robot to home so RRT starts from a consistent config.
-        env.data.qpos[:8] = env.initial_qpos[:8]
-        env.data.ctrl[:8] = env.initial_ctrl[:8]
+        env.data.qpos[:env.ndof + 1] = env.initial_qpos[:env.ndof + 1]
+        env.data.ctrl[:env.ndof + 1] = env.initial_ctrl[:env.ndof + 1]
         mujoco.mj_forward(env.model, env.data)
         env.ik.update_configuration(env.data.qpos)
 
@@ -566,19 +566,19 @@ def _check_pick_no_drop(
         )
 
         ok = False
-        home_q = env.data.qpos[:7].copy()
+        home_q = env.data.qpos[:env.ndof].copy()
         for candidate in ordered:
             # Reset robot and collision state for each candidate attempt.
             env.set_collision_exceptions(saved_exceptions)
             # --- Phase 1: approach (home → approach pose) ---
-            env.data.qpos[:7] = home_q
+            env.data.qpos[:env.ndof] = home_q
             mujoco.mj_forward(env.model, env.data)
             env.ik.update_configuration(env.data.qpos)
 
             env.ik.set_target_position(candidate.approach_pos, candidate.grasp_quat)
             if not env.ik.converge_ik(dt):
                 continue
-            approach_q = env.ik.configuration.q[:7].copy()
+            approach_q = env.ik.configuration.q[:env.ndof].copy()
             # Fast pre-filter: if the approach pose itself is in collision there
             # is no path to it — skip the expensive RRT entirely.
             if not env.is_collision_free(approach_q):
@@ -593,14 +593,14 @@ def _check_pick_no_drop(
             # Teleport to approach config; add collision exception so
             # is_collision_free(grasp_q) passes on gripper–cylinder contact.
             env.add_collision_exception(cyl)
-            env.data.qpos[:7] = approach_q
+            env.data.qpos[:env.ndof] = approach_q
             mujoco.mj_forward(env.model, env.data)
             env.ik.update_configuration(env.data.qpos)
 
             env.ik.set_target_position(candidate.grasp_pos, candidate.grasp_quat)
             if not env.ik.converge_ik(dt):
                 continue
-            grasp_q = env.ik.configuration.q[:7].copy()
+            grasp_q = env.ik.configuration.q[:env.ndof].copy()
             path = feas_planner.plan(
                 approach_q, grasp_q, max_iterations=_FAST_PICK_ITERS,
             )
@@ -690,8 +690,8 @@ def _check_approach_ik(
         state = _arrangement_to_state_dict(arrangement)
         state_manager.set_from_grounded_state(state)
         env.controller.stop()
-        env.data.qpos[:8] = env.initial_qpos[:8]
-        env.data.ctrl[:8] = env.initial_ctrl[:8]
+        env.data.qpos[:env.ndof + 1] = env.initial_qpos[:env.ndof + 1]
+        env.data.ctrl[:env.ndof + 1] = env.initial_ctrl[:env.ndof + 1]
         mujoco.mj_forward(env.model, env.data)
         env.ik.update_configuration(env.data.qpos)
 
@@ -705,10 +705,10 @@ def _check_approach_ik(
             ordered = [c for c in ordered if c.grasp_type == GraspType.FRONT]
 
         ok = False
-        home_q = env.data.qpos[:7].copy()
+        home_q = env.data.qpos[:env.ndof].copy()
         for candidate in ordered:
             env.set_collision_exceptions(saved_exceptions)
-            env.data.qpos[:7] = home_q
+            env.data.qpos[:env.ndof] = home_q
             mujoco.mj_forward(env.model, env.data)
             env.ik.update_configuration(env.data.qpos)
 
@@ -716,7 +716,7 @@ def _check_approach_ik(
             env.ik.set_target_position(candidate.approach_pos, candidate.grasp_quat)
             if not env.ik.converge_ik(dt):
                 continue
-            approach_q = env.ik.configuration.q[:7].copy()
+            approach_q = env.ik.configuration.q[:env.ndof].copy()
             if not env.is_collision_free(approach_q):
                 continue
 
@@ -725,13 +725,13 @@ def _check_approach_ik(
             # the approach axis) hits adjacent cylinders.  Exclude the target
             # cylinder itself since the arm is intentionally in contact with it.
             env.add_collision_exception(cyl)
-            env.data.qpos[:7] = approach_q
+            env.data.qpos[:env.ndof] = approach_q
             mujoco.mj_forward(env.model, env.data)
             env.ik.update_configuration(env.data.qpos)
             env.ik.set_target_position(candidate.grasp_pos, candidate.grasp_quat)
             if not env.ik.converge_ik(dt):
                 continue
-            grasp_q = env.ik.configuration.q[:7].copy()
+            grasp_q = env.ik.configuration.q[:env.ndof].copy()
             if env.is_collision_free(grasp_q):
                 ok = True
                 break
@@ -842,12 +842,12 @@ def _check_put_ik(
         if not env.ik.converge_ik(dt):
             put_ik_cache[key] = False
             return False
-        transport_q = env.ik.configuration.q[:7].copy()
+        transport_q = env.ik.configuration.q[:env.ndof].copy()
 
         # 3. Teleport arm to transport_q, place cylinder at grasp-contact position
         #    (so rel_pos is correct ≈ [0,0,GRASP_CONTACT_OFFSET]), then attach.
         from tampanda.planners.grasp_planner import GRASP_CONTACT_OFFSET
-        env.data.qpos[:7] = transport_q
+        env.data.qpos[:env.ndof] = transport_q
         mujoco.mj_forward(env.model, env.data)
         ee_pos_t = env.data.site_xpos[env._ee_site_id].copy()
         ee_mat_t = env.data.site_xmat[env._ee_site_id].reshape(3, 3).copy()
@@ -879,27 +879,27 @@ def _check_put_ik(
         approach_pos = place_ee_pos + np.array([0.0, 0.0, grasp_planner.approach_dist])
 
         # 5. Approach pose: IK from transport_q, then collision check.
-        env.data.qpos[:7] = transport_q
+        env.data.qpos[:env.ndof] = transport_q
         mujoco.mj_forward(env.model, env.data)
         env.ik.update_configuration(env.data.qpos)
         env.ik.set_target_position(approach_pos, put_quat)
         if not env.ik.converge_ik(dt):
             put_ik_cache[key] = False
             return False
-        approach_q = env.ik.configuration.q[:7].copy()
+        approach_q = env.ik.configuration.q[:env.ndof].copy()
         if not env.is_collision_free(approach_q):
             put_ik_cache[key] = False
             return False
 
         # 6. Place pose: IK from approach_q, then collision check.
-        env.data.qpos[:7] = approach_q
+        env.data.qpos[:env.ndof] = approach_q
         mujoco.mj_forward(env.model, env.data)
         env.ik.update_configuration(env.data.qpos)
         env.ik.set_target_position(place_ee_pos, put_quat)
         if not env.ik.converge_ik(dt):
             put_ik_cache[key] = False
             return False
-        place_q = env.ik.configuration.q[:7].copy()
+        place_q = env.ik.configuration.q[:env.ndof].copy()
         ok = env.is_collision_free(place_q)
 
     except Exception:
@@ -979,12 +979,12 @@ def _check_put_from_transport(
             ok = False
             put_rrt_cache[key] = ok
             return ok
-        transport_q = env.ik.configuration.q[:7].copy()
+        transport_q = env.ik.configuration.q[:env.ndof].copy()
 
         # 3. Teleport arm to transport_q, place cylinder at grasp-contact position
         #    so rel_pos is correct (~[0,0,GRASP_CONTACT_OFFSET]), then attach.
         from tampanda.planners.grasp_planner import GRASP_CONTACT_OFFSET
-        env.data.qpos[:7] = transport_q
+        env.data.qpos[:env.ndof] = transport_q
         mujoco.mj_forward(env.model, env.data)
         ee_pos_t = env.data.site_xpos[env._ee_site_id].copy()
         ee_mat_t = env.data.site_xmat[env._ee_site_id].reshape(3, 3).copy()
@@ -1017,7 +1017,7 @@ def _check_put_from_transport(
         approach_pos = place_ee_pos + np.array([0.0, 0.0, grasp_planner.approach_dist])
 
         # 5. IK + RRT: transport_q → approach pose above dest_cell.
-        env.data.qpos[:7] = transport_q
+        env.data.qpos[:env.ndof] = transport_q
         mujoco.mj_forward(env.model, env.data)
         env.ik.update_configuration(env.data.qpos)
         env.ik.set_target_position(approach_pos, put_quat)
@@ -1025,7 +1025,7 @@ def _check_put_from_transport(
             ok = False
             put_rrt_cache[key] = ok
             return ok
-        approach_q = env.ik.configuration.q[:7].copy()
+        approach_q = env.ik.configuration.q[:env.ndof].copy()
         if not env.is_collision_free(approach_q):
             ok = False
             put_rrt_cache[key] = ok
@@ -1037,7 +1037,7 @@ def _check_put_from_transport(
             return ok
 
         # 6. IK + RRT: approach pose → place-contact descent.
-        env.data.qpos[:7] = approach_q
+        env.data.qpos[:env.ndof] = approach_q
         mujoco.mj_forward(env.model, env.data)
         env.ik.update_configuration(env.data.qpos)
         env.ik.set_target_position(place_ee_pos, put_quat)
@@ -1045,7 +1045,7 @@ def _check_put_from_transport(
             ok = False
             put_rrt_cache[key] = ok
             return ok
-        place_q = env.ik.configuration.q[:7].copy()
+        place_q = env.ik.configuration.q[:env.ndof].copy()
         path = feas_planner.plan(approach_q, place_q, max_iterations=_FAST_PUT_ITERS)
         ok = path is not None
 
@@ -1110,8 +1110,8 @@ def _precompute_put_candidates(
             state = _arrangement_to_state_dict(others_arr)
             state_manager.set_from_grounded_state(state)
             env.controller.stop()
-            env.data.qpos[:8] = env.initial_qpos[:8]
-            env.data.ctrl[:8] = env.initial_ctrl[:8]
+            env.data.qpos[:env.ndof + 1] = env.initial_qpos[:env.ndof + 1]
+            env.data.ctrl[:env.ndof + 1] = env.initial_ctrl[:env.ndof + 1]
             mujoco.mj_forward(env.model, env.data)
 
             dt = env.model.opt.timestep
@@ -1124,12 +1124,12 @@ def _precompute_put_candidates(
                 result[focus_cyl] = []
                 print(f"  [precompute {idx_c+1}/{n_cyls}] {focus_cyl}: transport IK failed")
                 continue
-            transport_q = env.ik.configuration.q[:7].copy()
+            transport_q = env.ik.configuration.q[:env.ndof].copy()
 
             # Place cylinder at grasp-contact position so rel_pos is correct,
             # then attach. (Hidden cylinder at [100,0,50] would give wrong rel_pos.)
             from tampanda.planners.grasp_planner import GRASP_CONTACT_OFFSET
-            env.data.qpos[:7] = transport_q
+            env.data.qpos[:env.ndof] = transport_q
             mujoco.mj_forward(env.model, env.data)
             ee_pos_t = env.data.site_xpos[env._ee_site_id].copy()
             ee_mat_t = env.data.site_xmat[env._ee_site_id].reshape(3, 3).copy()
@@ -1196,24 +1196,24 @@ def _precompute_put_candidates(
                 approach_pos = place_ee_pos + np.array([0.0, 0.0, grasp_planner.approach_dist])
 
                 # IK approach from transport_q + collision check
-                env.data.qpos[:7] = transport_q
+                env.data.qpos[:env.ndof] = transport_q
                 mujoco.mj_forward(env.model, env.data)
                 env.ik.update_configuration(env.data.qpos)
                 env.ik.set_target_position(approach_pos, put_quat)
                 if not env.ik.converge_ik(dt):
                     continue
-                approach_q = env.ik.configuration.q[:7].copy()
+                approach_q = env.ik.configuration.q[:env.ndof].copy()
                 if not env.is_collision_free(approach_q):
                     continue
 
                 # IK place from approach_q + collision check
-                env.data.qpos[:7] = approach_q
+                env.data.qpos[:env.ndof] = approach_q
                 mujoco.mj_forward(env.model, env.data)
                 env.ik.update_configuration(env.data.qpos)
                 env.ik.set_target_position(place_ee_pos, put_quat)
                 if not env.ik.converge_ik(dt):
                     continue
-                place_q = env.ik.configuration.q[:7].copy()
+                place_q = env.ik.configuration.q[:env.ndof].copy()
                 if not env.is_collision_free(place_q):
                     continue
 

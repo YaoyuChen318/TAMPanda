@@ -245,9 +245,8 @@ class ActionFeasibilityChecker:
 
         # 7. IK — transport pose (seed from HOME, same as execution)
         t0 = time.perf_counter()
-        from tampanda.environments.franka_env import FrankaEnvironment
         home_full = self._env.data.qpos.copy()
-        home_full[:9] = FrankaEnvironment.HOME_QPOS
+        home_full[:len(self._env.home_qpos)] = self._env.home_qpos
         self._env.ik.update_configuration(home_full)
         transport_pos, transport_quat = self._state_manager.get_transport_pose()
         self._env.ik.set_target_position(transport_pos, transport_quat)
@@ -258,21 +257,21 @@ class ActionFeasibilityChecker:
             timing["total_ms"] = (time.perf_counter() - t_total) * 1000
             return False, {**timing, "reason": "ik_transport_fail"}
 
-        transport_q = self._env.ik.configuration.q[:7].copy()
+        transport_q = self._env.ik.configuration.q[:self._env.ndof].copy()
 
-        # 8. RRT* — transport path (link7 excluded, same as execution).
+        # 8. RRT* — transport path (wrist link excluded, same as execution).
         # Retry once on failure: transport RRT has high variance and a path
         # that exists may not be found within the per-check iteration budget.
-        link7_id = mujoco.mj_name2id(
-            self._env.model, mujoco.mjtObj.mjOBJ_BODY, "link7"
+        wrist_id = mujoco.mj_name2id(
+            self._env.model, mujoco.mjtObj.mjOBJ_BODY, self._env.spec.wrist_body
         )
         saved_ids  = self._env._collision_body_ids
         saved_held = self._env._collision_held_body
-        self._env._collision_body_ids = saved_ids - {link7_id}
+        self._env._collision_body_ids = saved_ids - {wrist_id}
         self._env._collision_held_body = None
         t0 = time.perf_counter()
         path = self._feas_planner.plan(
-            self._env.data.qpos[:7], transport_q,
+            self._env.data.qpos[:self._env.ndof], transport_q,
             max_iterations=self.max_iterations,
         )
         # Retry once unless strict_transport is enabled.  Transport has high
@@ -280,7 +279,7 @@ class ActionFeasibilityChecker:
         # strict_transport=True skips this to reduce false positives.
         if path is None and not self._strict_transport:
             path = self._feas_planner.plan(
-                self._env.data.qpos[:7], transport_q,
+                self._env.data.qpos[:self._env.ndof], transport_q,
                 max_iterations=self.max_iterations,
             )
         timing["rrt_transport_ms"] = (time.perf_counter() - t0) * 1000

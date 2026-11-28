@@ -3,6 +3,7 @@
 from pathlib import Path
 
 _PANDA = Path(__file__).parent / "franka_emika_panda"
+_PIPERX = Path(__file__).parent / "agilex_piper_x"
 
 SCENE_DEFAULT  = _PANDA / "scene.xml"
 SCENE_SYMBOLIC = _PANDA / "scene_symbolic.xml"
@@ -10,6 +11,7 @@ SCENE_BLOCKS   = _PANDA / "scene_blocks.xml"
 SCENE_MAMO     = _PANDA / "scene_mamo.xml"
 SCENE_TEST     = _PANDA / "scene_test.xml"
 SCENE_MJX      = _PANDA / "mjx_scene.xml"
+SCENE_PIPERX   = _PIPERX / "scene.xml"
 
 __all__ = [
     "SCENE_DEFAULT",
@@ -18,4 +20,5 @@ __all__ = [
     "SCENE_MAMO",
     "SCENE_TEST",
     "SCENE_MJX",
+    "SCENE_PIPERX",
 ]

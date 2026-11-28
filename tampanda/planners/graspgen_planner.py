@@ -14,10 +14,11 @@ from typing import List, Optional
 import numpy as np
 
 from tampanda.planners.grasp_planner import GraspCandidate, GraspPlanner, GraspType, filter_reachable
+from tampanda.robots import PANDA
 
-HAND_TO_SITE_Z: float = 0.09        # attachment_site above the hand origin (base_panda.xml)
-_FINGERTIP_Z: float = 0.1126        # fingertip bottom, for the table check
-_FINGER_HALF_OPEN: float = 0.04
+HAND_TO_SITE_Z: float = PANDA.gripper.hand_to_tcp
+_FINGERTIP_Z: float = HAND_TO_SITE_Z + PANDA.gripper.fingertip_below   # for the table check
+_FINGER_HALF_OPEN: float = PANDA.gripper.max_opening / 2
 
 _RZ_POS90 = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
 _RZ_NEG90 = _RZ_POS90.T

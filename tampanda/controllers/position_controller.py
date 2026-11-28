@@ -42,9 +42,16 @@ class PositionController(RobotArmController):
                 interpolated.append((1 - alpha) * start + alpha * end)
         return interpolated
 
-    def __init__(self, model, data):
+    def __init__(self, model, data, ndof: int = 7, gripper_ctrl: int = 7,
+                 gripper_open: float = 255.0, gripper_close: float = -0.2):
         self.model = model
         self.data = data
+        self.ndof = ndof
+        self.gripper_ctrl = gripper_ctrl
+        self.gripper_open = gripper_open
+        self.gripper_close = gripper_close
+        # finger joint driven by the gripper actuator
+        self._finger_qadr = model.jnt_qposadr[model.actuator_trnid[gripper_ctrl, 0]]
         self.status = ControllerStatus.IDLE
         self.trajectory = []   # compensated ctrl targets
         self._waypoints = []   # uncompensated joint targets (used for advance condition)
@@ -58,8 +65,8 @@ class PositionController(RobotArmController):
 
         if self.status == ControllerStatus.MOVING:
             if self.trajectory:
-                ctrl    = self.data.ctrl.copy()[:7]
-                qpos    = self.data.qpos.copy()[:7]
+                ctrl    = self.data.ctrl.copy()[:self.ndof]
+                qpos    = self.data.qpos.copy()[:self.ndof]
                 ctrl_ref = self.trajectory[0]
                 # Advance condition uses the uncompensated waypoint so that
                 # gravity-compensated trajectories (where ctrl_ref = wp + bias/Kp)
@@ -77,14 +84,14 @@ class PositionController(RobotArmController):
                     ctrl_ref = self.trajectory[0]
 
                 if (ctrl != ctrl_ref).any():
-                    self.data.ctrl[:7] = ctrl_ref
+                    self.data.ctrl[:self.ndof] = ctrl_ref
             else:
                 self.status = ControllerStatus.IDLE
                 return
 
         if self.status == ControllerStatus.GRASPING:
-            ctrl = self.data.ctrl[7]
-            qpos = self.data.qpos[7]
+            ctrl = self.data.ctrl[self.gripper_ctrl]
+            qpos = self.data.qpos[self._finger_qadr]
             if np.linalg.norm(ctrl - qpos) < grasping_delta:
                 self.status = ControllerStatus.IDLE
                 return
@@ -97,7 +104,7 @@ class PositionController(RobotArmController):
         self._waypoints = []
 
     def move_to_incremental(self, target_configuration: np.ndarray, step_size: float = 0.01):
-        start = self.data.qpos.copy()[:7]
+        start = self.data.qpos.copy()[:self.ndof]
         end = target_configuration
         self.trajectory = PositionController.interpolate_linear_points(start, end, step_size)
         self._waypoints = []
@@ -111,15 +118,14 @@ class PositionController(RobotArmController):
         self._waypoints = []
 
     def open_gripper(self):
-        # 255.0 matches the initial open ctrl value so the gripper physically moves.
         # Status stays IDLE so follow_trajectory is not blocked; callers that need to
-        # wait for full opening should poll qvel[7] (e.g. PickPlaceExecutor._wait_gripper_open).
-        self.data.ctrl[7] = 255.0
+        # wait for full opening poll the finger velocity (PickPlaceExecutor._wait_gripper_open).
+        self.data.ctrl[self.gripper_ctrl] = self.gripper_open
         self.status = ControllerStatus.IDLE
 
     def close_gripper(self):
-        self.data.ctrl[7] = -0.2
-        # Status stays IDLE; callers poll qvel[7] via _wait_gripper_closed.
+        self.data.ctrl[self.gripper_ctrl] = self.gripper_close
+        # Status stays IDLE; callers poll the finger velocity via _wait_gripper_closed.
         self.status = ControllerStatus.IDLE
 
     def follow_trajectory(

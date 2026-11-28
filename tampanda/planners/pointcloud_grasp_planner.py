@@ -54,6 +54,7 @@ from typing import List, Optional
 import numpy as np
 from scipy.spatial import ConvexHull, QhullError
 
+from tampanda.robots import PANDA
 from tampanda.planners.grasp_planner import (
     GRASP_CONTACT_OFFSET, GraspCandidate, GraspPlanner, GraspType,
 )
@@ -223,7 +224,7 @@ def _fit_obb(
 
 # Panda hand geometry in the hand body frame (base_panda.xml, fingers open).
 _PAD_Z = (0.0954, 0.1119)        # fingertip pad extent along the approach axis
-_PAD_CENTER_Z = 0.1037           # pad centre; attachment_site is at z = 0.09
+_PAD_CENTER_Z = PANDA.gripper.hand_to_tcp + PANDA.gripper.contact_offset
 _PAD_HALF_X = 0.0090
 _FINGER_Y = (0.040, 0.062)       # |y| extent of one open finger (pad + finger body)
 _FINGER_Z = (0.0584, 0.1126)     # finger base to tip

@@ -12,6 +12,7 @@ from tampanda.environments.assets import (
     SCENE_MAMO,
     SCENE_TEST,
     SCENE_MJX,
+    SCENE_PIPERX,
 )
 from tampanda.ik.mink_ik import MinkIK
 from tampanda.ik.frantik_ik import FrantikIK
@@ -31,9 +32,11 @@ from tampanda.scenes import (
     MobileSceneBuilder,
     SceneReloader,
     PANDA_BASE_XML,
+    PIPERX_BASE_XML,
     DIFFBOT_BASE_XML,
 )
 from tampanda.sensing import RobotSensors, Lidar
+from tampanda.robots import RobotSpec, GripperGeometry, PANDA, PIPERX, get_robot
 
 __version__ = "1.0.0"
 
@@ -46,6 +49,7 @@ __all__ = [
     "SCENE_MAMO",
     "SCENE_TEST",
     "SCENE_MJX",
+    "SCENE_PIPERX",
     "MinkIK",
     "FrantikIK",
     "RRTStar",
@@ -67,7 +71,13 @@ __all__ = [
     "MobileSceneBuilder",
     "SceneReloader",
     "PANDA_BASE_XML",
+    "PIPERX_BASE_XML",
     "DIFFBOT_BASE_XML",
     "RobotSensors",
     "Lidar",
+    "RobotSpec",
+    "GripperGeometry",
+    "PANDA",
+    "PIPERX",
+    "get_robot",
 ]

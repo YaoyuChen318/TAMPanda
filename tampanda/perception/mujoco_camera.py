@@ -36,7 +36,7 @@ class MujocoCamera:
             height: Default image height in pixels
             default_excludes: Default patterns to exclude from segmentation
                              (e.g., robot parts, static scene). If None, uses
-                             sensible defaults for Franka robot.
+                             the robot bodies of ``env.spec`` (Panda if unset).
         """
         self.env = env
         self._width = width
@@ -45,10 +45,9 @@ class MujocoCamera:
         
         # Build object cache for segmentation
         if default_excludes is None:
+            from tampanda.robots import PANDA
             default_excludes = [
-                # Robot body parts
-                "link0", "link1", "link2", "link3", "link4", "link5", "link6", "link7",
-                "hand", "left_finger", "right_finger",
+                *(getattr(env, "spec", None) or PANDA).bodies,
                 # Static scene elements
                 "floor", "world",
                 # Mocap/visualization bodies

@@ -172,8 +172,10 @@ class StateManager(BaseStateManager):
             self._set_cylinder_position(cyl_idx, centroid_x, centroid_y, centroid_z)
 
         # Reset arm to home (open gripper)
-        self.env.data.qpos[:8] = np.array([0, 0, 0, -1.57079, 0, 1.57079, -0.7853, 0.04])
-        self.env.data.ctrl[:8] = np.array([0, 0, 0, -1.57079, 0, 1.57079, -0.7853, 255])
+        n, spec = self.env.ndof, self.env.spec
+        self.env.data.qpos[:n + 1] = spec.home_qpos[:n + 1]
+        self.env.data.ctrl[:n] = spec.home_q
+        self.env.data.ctrl[self.env.gripper_ctrl] = spec.gripper_open_ctrl
         self.env.reset_velocities()
 
         # Update gripper holding state
@@ -189,8 +191,8 @@ class StateManager(BaseStateManager):
             self.env.ik.update_configuration(self.env.data.qpos)
             self.env.ik.set_target_position(transport_pos, front_quat)
             if self.env.ik.converge_ik(dt):
-                self.env.data.qpos[:7] = self.env.ik.configuration.q[:7]
-                self.env.data.ctrl[:7] = self.env.data.qpos[:7]
+                self.env.data.qpos[:n] = self.env.ik.configuration.q[:n]
+                self.env.data.ctrl[:n] = self.env.data.qpos[:n]
             # else: home config is kept as fallback
 
             # Compute EE pose at the (IK-solved or fallback) arm config

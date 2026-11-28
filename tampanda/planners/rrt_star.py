@@ -36,10 +36,10 @@ def candidate_goals(
         return []
 
     if home is None:
-        home = getattr(env, "HOME_QPOS", env.data.qpos)[:7]
-    q_now = env.data.qpos[:7]
+        home = getattr(env, "HOME_QPOS", env.data.qpos)[:env.ndof]
+    q_now = env.data.qpos[:env.ndof]
     score = np.linalg.norm(solutions - q_now, axis=1) + np.linalg.norm(solutions - home, axis=1)
-    lo, hi = env.model.jnt_range[:7, 0], env.model.jnt_range[:7, 1]
+    lo, hi = env.model.jnt_range[:env.ndof, 0], env.model.jnt_range[:env.ndof, 1]
     near_limit = np.minimum(solutions - lo, hi - solutions).min(axis=1) < limit_margin
     solutions = solutions[np.lexsort((score, near_limit))]
 
@@ -96,8 +96,8 @@ class RRTStar(BaseMotionPlanner):
         self.collision_check_steps: int = 5
         
         # Joint limits for sampling
-        self.joint_limits_low = self.model.jnt_range[:7, 0].copy()
-        self.joint_limits_high = self.model.jnt_range[:7, 1].copy()
+        self.joint_limits_low = self.model.jnt_range[:environment.ndof, 0].copy()
+        self.joint_limits_high = self.model.jnt_range[:environment.ndof, 1].copy()
     
     def sample_random_config(self) -> np.ndarray:
         return np.random.uniform(self.joint_limits_low, self.joint_limits_high)
@@ -229,7 +229,7 @@ class RRTStar(BaseMotionPlanner):
             # Adaptive radius
             radius = min(
                 self.search_radius,
-                self.search_radius * np.power(np.log(len(tree)) / len(tree), 1.0 / 7.0)
+                self.search_radius * np.power(np.log(len(tree)) / len(tree), 1.0 / len(new_config))
             )
             near = self.near_nodes(tree, new_config, radius)
             
@@ -300,7 +300,7 @@ class RRTStar(BaseMotionPlanner):
         Returns:
             Path as list of configurations, or None if planning failed
         """
-        start_config = self.data.qpos[:7].copy()
+        start_config = self.data.qpos[:self.env.ndof].copy()
 
         if hasattr(self.ik, "solve_all"):
             # multi-solution IK: try distinct goals instead of re-seeding
@@ -309,7 +309,7 @@ class RRTStar(BaseMotionPlanner):
                 path = self.plan(start_config, goal_config, max_iterations)
                 if path is not None:
                     q = self.data.qpos.copy()
-                    q[:7] = goal_config
+                    q[:self.env.ndof] = goal_config
                     self.ik.update_configuration(q)
                     return path
             return None
@@ -330,7 +330,7 @@ class RRTStar(BaseMotionPlanner):
                 fallback_config = (1 - alpha) * start_config + alpha * neutral_config
                 
                 # Temporarily move the robot in simulation
-                self.data.qpos[:7] = fallback_config
+                self.data.qpos[:self.env.ndof] = fallback_config
                 mujoco.mj_forward(self.model, self.data)
                 
                 # Update IK configuration
@@ -339,10 +339,10 @@ class RRTStar(BaseMotionPlanner):
             self.ik.set_target_position(target_pos, target_quat)
             
             if self.ik.converge_ik(dt):
-                goal_config = self.ik.configuration.q[:7].copy()
+                goal_config = self.ik.configuration.q[:self.env.ndof].copy()
 
                 # Restore original configuration before planning
-                self.data.qpos[:7] = start_config
+                self.data.qpos[:self.env.ndof] = start_config
                 mujoco.mj_forward(self.model, self.data)
 
                 # Plan from original start to IK solution; continue to next
@@ -353,7 +353,7 @@ class RRTStar(BaseMotionPlanner):
                     return path
 
         # Restore original configuration
-        self.data.qpos[:7] = start_config
+        self.data.qpos[:self.env.ndof] = start_config
         mujoco.mj_forward(self.model, self.data)
 
         return None
