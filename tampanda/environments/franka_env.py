@@ -303,7 +303,8 @@ class FrankaEnvironment(RobotArmEnvironment):
             if (self.model.geom_contype[geom_id] == 0 and
                     self.model.geom_conaffinity[geom_id] == 0):
                 continue
-            gtype = self.model.geom_type[geom_id]
+            # int(): MuJoCo 4 enums do not compare equal to numpy ints inside `in`
+            gtype = int(self.model.geom_type[geom_id])
             size  = self.model.geom_size[geom_id]
             if gtype == mujoco.mjtGeom.mjGEOM_BOX:
                 return size[:3].copy()
