@@ -52,6 +52,7 @@ class PositionController(RobotArmController):
         self.gripper_close = gripper_close
         # finger joint driven by the gripper actuator
         self._finger_qadr = model.jnt_qposadr[model.actuator_trnid[gripper_ctrl, 0]]
+        self.gripper = None    # a ForceGripper takes over open/close when set
         self.status = ControllerStatus.IDLE
         self.trajectory = []   # compensated ctrl targets
         self._waypoints = []   # uncompensated joint targets (used for advance condition)
@@ -120,11 +121,17 @@ class PositionController(RobotArmController):
     def open_gripper(self):
         # Status stays IDLE so follow_trajectory is not blocked; callers that need to
         # wait for full opening poll the finger velocity (PickPlaceExecutor._wait_gripper_open).
-        self.data.ctrl[self.gripper_ctrl] = self.gripper_open
+        if self.gripper is not None:
+            self.gripper.open()
+        else:
+            self.data.ctrl[self.gripper_ctrl] = self.gripper_open
         self.status = ControllerStatus.IDLE
 
     def close_gripper(self):
-        self.data.ctrl[self.gripper_ctrl] = self.gripper_close
+        if self.gripper is not None:
+            self.gripper.close()
+        else:
+            self.data.ctrl[self.gripper_ctrl] = self.gripper_close
         # Status stays IDLE; callers poll the finger velocity via _wait_gripper_closed.
         self.status = ControllerStatus.IDLE
 

@@ -700,17 +700,27 @@ class SceneBuilder:
 # ---------------------------------------------------------------------------
 
 class ArmSceneBuilder(SceneBuilder):
-    """SceneBuilder for Franka Panda arm scenes.
+    """SceneBuilder for arm scenes.
 
     Adds a mocap ``target`` body used by :class:`MinkIK` as the end-effector
-    visualisation target.  Defaults to :class:`FrankaEnvironment`.
+    visualisation target.
 
     Args:
-        base: Path to the base arm XML.  Defaults to the bundled Panda model.
+        robot: ``"panda"`` (default), ``"piperx"`` or a RobotSpec; selects the
+            base XML and the environment class (FrankaEnvironment / PiperXEnvironment).
+        base: Base arm XML overriding the robot's.  Without ``robot`` the robot
+            is inferred from it.
     """
 
-    def __init__(self, base: Union[str, Path] = PANDA_BASE_XML):
-        super().__init__(base)
+    def __init__(self, robot=None, base: Optional[Union[str, Path]] = None):
+        from tampanda.robots import ROBOTS, PANDA, get_robot
+        if isinstance(robot, (str, Path)) and Path(robot).suffix == ".xml":
+            robot, base = None, robot    # ArmSceneBuilder(base_xml) as before
+        if robot is None:
+            match = [s for s in ROBOTS.values() if base is not None and Path(base).resolve() == s.base_xml.resolve()]
+            robot = match[0] if match else PANDA
+        self.robot = get_robot(robot) if isinstance(robot, str) else robot
+        super().__init__(self.robot.base_xml if base is None else base)
 
     def _add_scene_extras(self, worldbody: ET.Element) -> None:
         target = ET.SubElement(worldbody, "body", name="target",
@@ -719,8 +729,8 @@ class ArmSceneBuilder(SceneBuilder):
                       contype="0", conaffinity="0", rgba=".6 .3 .3 .2")
 
     def _default_env_class(self):
-        from tampanda.environments.franka_env import FrankaEnvironment
-        return FrankaEnvironment
+        from tampanda.environments import environment_class
+        return environment_class(self.robot)
 
 
 class MobileSceneBuilder(SceneBuilder):

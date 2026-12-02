@@ -1,6 +1,6 @@
 """Robot descriptions (joint layout, home posture, gripper geometry)."""
 
-from tampanda.robots.spec import GripperGeometry, RobotSpec
+from tampanda.robots.spec import GripperGeometry, HandBoxes, RobotSpec, TabletopLayout
 from tampanda.robots.panda import PANDA
 from tampanda.robots.piperx import PIPERX
 
@@ -14,4 +14,4 @@ def get_robot(name: str) -> RobotSpec:
         raise ValueError(f"Unknown robot '{name}', expected one of {sorted(ROBOTS)}") from None
 
 
-__all__ = ["GripperGeometry", "RobotSpec", "PANDA", "PIPERX", "ROBOTS", "get_robot"]
+__all__ = ["GripperGeometry", "HandBoxes", "RobotSpec", "TabletopLayout", "PANDA", "PIPERX", "ROBOTS", "get_robot"]

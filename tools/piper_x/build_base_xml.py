@@ -11,6 +11,9 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
+from tampanda.robots import PIPERX
+from tampanda.scenes import physics
+
 MODEL_DIR = Path(__file__).resolve().parents[2] / "tampanda" / "environments" / "assets" / "agilex_piper_x"
 ROBOT_XML = MODEL_DIR / "piper_x.xml"
 BASE_XML = MODEL_DIR / "base_piper_x.xml"
@@ -18,17 +21,15 @@ BASE_XML = MODEL_DIR / "base_piper_x.xml"
 FINGER_BODIES = ("gripper_link1", "gripper_link2")
 FINGER_JOINTS = ("gripper_joint1", "gripper_joint2")
 
-# Elliptic cones, impratio and noslip keep held objects from creeping; multiccd
-# gives a flat pad several contact points (MuJoCo docs, Computation > Contact).
-IMPRATIO = 10.0
-NOSLIP_ITERATIONS = 3
-# Low finger friction so the object's pad-pair value wins (MuJoCo takes the max).
-FINGER_FRICTION = [0.1, 0.0, 0.0]
-# Stiff contacts: a 40 N grip sinks 0.5 mm per side instead of several mm.
-CONTACT_SOLREF = [0.004, 1.0]
-CONTACT_SOLIMP = [0.99, 0.999, 0.0005, 0.5, 2.0]
-# AgileX gripper: rated 40 N, max 50 N per finger.
-GRIPPER_MAX_FORCE = 50.0
+# contact parameters and solver: tampanda/scenes/physics.py
+FINGER_FRICTION = list(physics.FINGER_FRICTION)
+CONTACT_SOLREF = list(physics.CONTACT_SOLREF)
+CONTACT_SOLIMP = list(physics.CONTACT_SOLIMP)
+GRIPPER_MAX_FORCE = PIPERX.gripper.max_force
+# The arm stands on a pedestal with its base at TAMPanda's table height
+# (table_symbolic.xml top at z = 0.27), like an arm mounted on the table.
+MOUNT_HEIGHT = 0.27
+PEDESTAL_HALF = 0.06
 
 
 def look_at_quat(pos, target, up=(0.0, 0.0, 1.0)) -> np.ndarray:
@@ -48,8 +49,15 @@ def build_spec() -> mujoco.MjSpec:
     s = mujoco.MjSpec.from_file(str(ROBOT_XML))
     s.modelname = "piper_x_tamp"
     s.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
-    s.option.impratio = IMPRATIO
-    s.option.noslip_iterations = NOSLIP_ITERATIONS
+    s.option.impratio = physics.SOLVER["impratio"]
+    s.option.noslip_iterations = physics.SOLVER["noslip_iterations"]
+    for a, b in sorted(sorted(pair) for pair in PIPERX.self_collision_ignore):
+        s.add_exclude(bodyname1=a, bodyname2=b)
+
+    s.body("base_link").pos = [0.0, 0.0, MOUNT_HEIGHT]
+    s.worldbody.add_geom(name="piper_pedestal", type=mujoco.mjtGeom.mjGEOM_BOX,
+                         size=[PEDESTAL_HALF, PEDESTAL_HALF, MOUNT_HEIGHT / 2],
+                         pos=[0.0, 0.0, MOUNT_HEIGHT / 2], rgba=[0.35, 0.35, 0.38, 1])
 
     for finger in FINGER_BODIES:
         for g in s.body(finger).geoms:
@@ -57,9 +65,13 @@ def build_spec() -> mujoco.MjSpec:
             g.condim = 4
             g.solref = CONTACT_SOLREF
             g.solimp = CONTACT_SOLIMP
-    # piper_x.xml allows 10 N; finger 1's actuator drives both fingers through the equality
+    # piper_x.xml allows 10 N; finger 1's actuator drives both fingers through the equality.
+    # With piper_x.xml's armature 0.01 a 25 g finger squeezing a stiff contact oscillates
+    # (~0.4 m/s); 0.1, as on the Panda fingers, holds still.
     for j in FINGER_JOINTS:
         s.joint(j).actfrcrange = [-2 * GRIPPER_MAX_FORCE, 2 * GRIPPER_MAX_FORCE]
+        s.joint(j).armature = 0.1
+        s.joint(j).solref_limit = [0.004, 1.0]    # a slipped finger stops near the closed limit
 
     gb = s.body("gripper_base")
     gb.add_site(name="ft_site", pos=[0, 0, 0], size=[0.004, 0, 0], group=4)
@@ -75,7 +87,8 @@ def build_spec() -> mujoco.MjSpec:
     gb_id = robot.body("gripper_base").id
     R_gb, p_gb = data.xmat[gb_id].reshape(3, 3), data.xpos[gb_id]
     q_finger = abs(data.qpos[robot.joint(FINGER_JOINTS[0]).qposadr[0]])
-    for touch, finger, side in zip(("touch_left", "touch_right"), FINGER_BODIES, (-1.0, 1.0)):
+    # sensor names follow tampanda.sensing.RobotSensors
+    for touch, finger, side in zip(("left_touch", "right_touch"), FINGER_BODIES, (-1.0, 1.0)):
         fid = robot.body(finger).id
         R_f, p_f = data.xmat[fid].reshape(3, 3), data.xpos[fid]
         local_quat = np.zeros(4)

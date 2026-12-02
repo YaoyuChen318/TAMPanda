@@ -6,11 +6,11 @@ import mujoco
 import numpy as np
 import pytest
 
+from tampanda import ArmSceneBuilder, PANDA, PIPERX
 from tampanda.planners.graspgen_planner import GraspGenClient, GraspGenPlanner
-from tampanda.planners.grasp_planner import GRASP_CONTACT_OFFSET, GraspType, quat_to_rotmat
+from tampanda.planners.grasp_planner import GraspType, quat_to_rotmat
 
-PAD_Z = 0.1037          # pad centre above the hand origin, in GraspGen's frame as well
-FINGER_BASE_Z = 0.0584  # finger body origin above the hand origin (base_panda.xml)
+PAD_Z = 0.1037          # Franka pad centre above the hand origin, in GraspGen's frame as well
 
 
 def graspgen_grasp(contact, closing_axis, approach=(0.0, 0.0, -1.0)):
@@ -37,32 +37,48 @@ class FakeClient:
         return self.grasps, self.confidences
 
 
-def test_candidates_match_graspgen_grasp(frantik_env):
-    """Converted poses put the MuJoCo fingers on either side of the GraspGen closing axis."""
-    contact = np.array([0.45, 0.1, 0.35])
-    planner = GraspGenPlanner(table_z=None, client=FakeClient([graspgen_grasp(contact, [1, 0, 0])], [0.9]))
+PADS = {"panda": ("left_finger_pad", "right_finger_pad"), "piperx": ("gripper_link1_pad", "gripper_link2_pad")}
+
+
+@pytest.fixture(params=["panda", "piperx"])
+def robot_env(request, frantik_env):
+    if request.param == "panda":
+        return frantik_env, PANDA, np.array([0.45, 0.1, 0.35]), 2e-3
+    env = ArmSceneBuilder("piperx").build_env()
+    # PiPER pad boxes are centred 3.5 mm closer to the palm than the nominal contact point
+    return env, PIPERX, np.array([0.0, 0.25, 0.32]), 4e-3
+
+
+def test_candidates_match_graspgen_grasp(robot_env):
+    """Converted poses put the robot's finger pads on either side of the GraspGen contact."""
+    env, robot, contact, tol = robot_env
+    planner = GraspGenPlanner(table_z=None, robot=robot,
+                              client=FakeClient([graspgen_grasp(contact, [1, 0, 0])], [0.9]))
     cands = planner.generate_candidates(np.zeros((10, 3)))
     assert len(cands) == 2                     # both Rz(+90) / Rz(-90) hand frames
-    env, m = frantik_env, frantik_env.model
+    m = env.model
+    reached = 0
     for c in cands:
         assert c.grasp_type == GraspType.SIX_DOF and c.score == pytest.approx(0.9)
         R = quat_to_rotmat(c.grasp_quat)
-        np.testing.assert_allclose(c.grasp_pos, contact - R[:, 2] * GRASP_CONTACT_OFFSET, atol=1e-6)
+        np.testing.assert_allclose(c.grasp_pos, contact - R[:, 2] * robot.gripper.contact_offset, atol=1e-6)
         assert c.approach_pos[2] > c.grasp_pos[2] and c.lift_pos[2] > c.grasp_pos[2]
 
         env.reset()
         env.ik.set_target_position(c.grasp_pos, c.grasp_quat)
-        assert env.ik.converge_ik(0.005)
+        if not env.ik.converge_ik(0.005):
+            continue                           # one sign may be beyond a limited last joint
+        reached += 1
         d = mujoco.MjData(m)
-        d.qpos[:7] = env.ik.configuration.q[:7]
-        d.qpos[7:9] = 0.04
+        d.qpos[:] = env.data.qpos
+        d.qpos[:env.ndof] = env.ik.configuration.q[:env.ndof]
+        d.qpos[env.finger_qadr] = robot.finger_home
         mujoco.mj_forward(m, d)
-        left, right = d.xpos[m.body("left_finger").id], d.xpos[m.body("right_finger").id]
+        left, right = (d.geom_xpos[m.geom(g).id] for g in PADS[robot.name])
         sep = (left - right) / np.linalg.norm(left - right)
         assert abs(sep[0]) > 0.99, f"fingers should close along world X, got {sep}"
-        mid = (left + right) / 2
-        np.testing.assert_allclose(mid[:2], contact[:2], atol=2e-3)
-        assert abs(mid[2] - (contact[2] + PAD_Z - FINGER_BASE_Z)) < 2e-3   # pads at the contact height
+        np.testing.assert_allclose((left + right) / 2, contact, atol=tol)
+    assert reached >= 1
 
 
 def test_grasps_below_table_are_dropped():

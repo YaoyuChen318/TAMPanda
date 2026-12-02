@@ -1,7 +1,7 @@
+<!-- Plastic ball r = 2.5 cm, 59 g (polypropylene 900 kg/m^3); pad friction plastic 0.4;
+     condim 6 so rolling friction brings it to rest -->
 <body pos="0 0 0">
   <joint name="_freejoint" type="free"/>
-  <!-- sphere r=2.5cm: mass=0.060 kg, high friction for parallel-jaw grasping -->
-  <inertial mass="0.060" pos="0 0 0" diaginertia="0.00006 0.00006 0.00006"/>
   <geom name="_geom" type="sphere" size="0.025" rgba="0.95 0.35 0.15 1"
-        solimp="0.999 0.999 0.001" solref="0.01 1" friction="4.0 1.0 0.1"/>
+        density="900" friction="0.4 0.004 0.0001" condim="6" solref="0.004 1" solimp="0.99 0.999 0.0005 0.5 2"/>
 </body>

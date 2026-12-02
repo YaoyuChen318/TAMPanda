@@ -7,8 +7,10 @@ block sizes, and robot home pose all look correct.
 Run with::
 
     cd examples
-    mjpython blocks_scene.py
+    mjpython blocks_scene.py [--robot piperx]
 """
+
+import argparse
 
 import mujoco
 import mujoco.viewer
@@ -21,14 +23,19 @@ from tampanda.symbolic.domains.blocks import (
 
 
 def main():
-    print("Building blocks scene...")
-    env = make_blocks_builder().build_env(rate=200.0)
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--robot", choices=["panda", "piperx"], default="panda")
+    args = ap.parse_args()
 
+    print("Building blocks scene...")
+    env = make_blocks_builder(args.robot).build_env(rate=200.0)
+
+    layout = env.spec.layout
     domain = BlocksDomain(
         model=env.model,
-        working_area=(0.4, 0.4),
-        offset_x=0.0,
-        offset_y=0.0,
+        working_area=layout.working_area,
+        offset_x=layout.offset_x,
+        offset_y=layout.offset_y,
         table_body_name="simple_table",
         table_geom_name="simple_table_surface",
     )

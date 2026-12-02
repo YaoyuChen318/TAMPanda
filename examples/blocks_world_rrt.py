@@ -1,8 +1,13 @@
 """Blocks-world demo: pick two cubes and place them evenly on a platform.
 
 Uses PickPlaceExecutor for all grasping/placing so the main loop is clean.
+
+Usage::
+
+    mjpython examples/blocks_world_rrt.py [--robot piperx]
 """
 
+import argparse
 from pathlib import Path
 import time
 import numpy as np
@@ -16,13 +21,17 @@ _OUTPUT_DIR = Path(__file__).parent / "blocks_output"
 
 
 def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--robot", choices=["panda", "piperx"], default="panda")
+    args = ap.parse_args()
+
     print("=" * 70)
     print("Blocks World Demo  —  RRT* + PickPlaceExecutor")
     print("=" * 70)
 
     # ------------------------------------------------------------------ env
     print("\n1. Loading environment...")
-    env = make_blocks_builder().build_env(rate=200.0)
+    env = make_blocks_builder(args.robot).build_env(rate=200.0)
 
     # ------------------------------------------------------------------ planner
     print("\n2. Initialising RRT* planner...")
@@ -33,11 +42,12 @@ def main():
 
     # ------------------------------------------------------------------ domain
     print("\n3. Creating blocks domain...")
+    layout = env.spec.layout
     domain = BlocksDomain(
         model=env.model,
-        working_area=(0.4, 0.4),
-        offset_x=0.0,
-        offset_y=0.0,
+        working_area=layout.working_area,
+        offset_x=layout.offset_x,
+        offset_y=layout.offset_y,
         table_body_name="simple_table",
         table_geom_name="simple_table_surface",
     )
@@ -83,7 +93,7 @@ def main():
           f"offsets ±{half_span*100:.1f} cm")
 
     # ------------------------------------------------------------------ grasp planner + executor
-    grasp_planner = GraspPlanner(table_z=domain.table_height)
+    grasp_planner = GraspPlanner(table_z=domain.table_height, robot=env.spec)
     executor = PickPlaceExecutor(
         env, planner, grasp_planner,
         approach_step_size = 0.01,

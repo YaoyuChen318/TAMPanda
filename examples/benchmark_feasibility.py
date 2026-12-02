@@ -37,29 +37,33 @@ from tampanda.symbolic.domains.tabletop.feasibility import ActionFeasibilityChec
 # Setup
 # ---------------------------------------------------------------------------
 
-def build_checker(max_iterations: int, ik_solver: str = "mink"):
-    env = make_symbolic_builder().build_env(rate=200.0, ik_solver=ik_solver)
+def build_checker(max_iterations: int, ik_solver: str = "mink", robot: str = "panda"):
+    env = make_symbolic_builder(robot).build_env(rate=200.0, ik_solver=ik_solver)
 
     planner = RRTStar(env)
     planner.max_iterations   = max_iterations
     planner.step_size        = 0.2
     planner.goal_sample_rate = 0.2
 
-    grid = GridDomain(
-        model=env.model,
-        cell_size=0.04,
-        working_area=(0.4, 0.3),
-        table_body_name="simple_table",
-        table_geom_name="simple_table_surface",
+    if robot == "panda":
         # grid_offset_x=0.05 shifts x from [0.20,0.60] → [0.25,0.65]
         # grid_offset_y=0.25 shifts y from [0.22,0.52] → [0.45,0.75]
         # → FRONT approach y_min ≈ 0.32 at x_min ≈ 0.27, clear of joint limits
-        grid_offset_x=0.05,
-        grid_offset_y=0.25,
+        area = dict(working_area=(0.4, 0.3), grid_offset_x=0.05, grid_offset_y=0.25)
+    else:
+        layout = env.spec.layout
+        area = dict(working_area=layout.working_area, grid_offset_x=layout.offset_x,
+                    grid_offset_y=layout.offset_y)
+    grid = GridDomain(
+        model=env.model,
+        cell_size=0.04,
+        table_body_name="simple_table",
+        table_geom_name="simple_table_surface",
+        **area,
     )
 
     state_manager = StateManager(grid, env)
-    grasp_planner = GraspPlanner(table_z=grid.table_height)
+    grasp_planner = GraspPlanner(table_z=grid.table_height, robot=env.spec)
 
     checker = ActionFeasibilityChecker(
         env, planner, state_manager, grasp_planner,
@@ -113,13 +117,14 @@ def benchmark(n_trials: int = 10,
               seed: int = 42,
               visualize: bool = False,
               display_secs: float = 4.0,
-              ik_solver: str = "mink"):
+              ik_solver: str = "mink",
+              robot: str = "panda"):
 
     rng = np.random.default_rng(seed)
     np.random.seed(seed)           # target choice and RRT sampling, so runs are reproducible
 
     print(f"Building environment... (max_iterations={max_iterations}, IK: {ik_solver})")
-    env, checker, state_manager = build_checker(max_iterations, ik_solver)
+    env, checker, state_manager = build_checker(max_iterations, ik_solver, robot)
     print("Ready.\n")
 
     scenarios = [
@@ -309,7 +314,9 @@ if __name__ == "__main__":
                     help="Show infeasible states in viewer after benchmark")
     ap.add_argument("--display-secs",     type=float, default=4.0,
                     help="Seconds to display each infeasible state")
-    ap.add_argument("--ik",               choices=["mink", "frantik"], default="mink")
+    ap.add_argument("--robot",            choices=["panda", "piperx"], default="panda")
+    ap.add_argument("--ik",               choices=["mink", "frantik", "dls"], default="mink",
+                    help="frantik: Panda only; dls: PiPER X only")
     ap.add_argument("--verify",           action="store_true",
                     help="Run IK reachability check on every grid cell and plot the result")
     args = ap.parse_args()
@@ -323,6 +330,7 @@ if __name__ == "__main__":
         visualize=args.visualize,
         display_secs=args.display_secs,
         ik_solver=args.ik,
+        robot=args.robot,
     )
 
     if args.verify:

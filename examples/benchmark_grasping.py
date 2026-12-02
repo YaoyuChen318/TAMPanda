@@ -7,6 +7,7 @@ should complete in well under a minute.
 Usage:
     python examples/benchmark_grasping.py
     python examples/benchmark_grasping.py --trials 5 --visualize
+    python examples/benchmark_grasping.py --robot piperx
 """
 
 import argparse
@@ -17,14 +18,19 @@ import mujoco
 import numpy as np
 
 from tampanda import FrankaEnvironment, RRTStar, ControllerStatus
+from tampanda.planners.cartesian import plan_cartesian
 from tampanda.planners.grasp_planner import GraspPlanner, GraspType
 from tampanda.symbolic.domains.blocks.env_builder import make_blocks_builder
 
 TABLE_SURFACE_Z: float = 0.27
 
-# Placement region verified to be on the table and in robot workspace.
-PLACE_X = (-0.20, 0.30)
-PLACE_Y = (0.25,  0.55)
+# Placement region (x, y) on the table and in each robot's workspace.
+PLACE_REGION = {
+    "panda":  ((-0.20, 0.30), (0.25, 0.55)),
+    "piperx": ((-0.15, 0.15), (0.17, 0.33)),
+}
+# the Panda benchmark lifts a little higher than its GraspPlanner default
+LIFT_HEIGHT = {"panda": 0.22, "piperx": None}
 
 GRASPABLE_BLOCKS: dict = {
     **{f"block_{i}": np.array([0.02, 0.02, 0.02]) for i in range(6)},
@@ -79,8 +85,9 @@ def get_site_pos(env: FrankaEnvironment) -> np.ndarray:
 
 def reset_robot(env: FrankaEnvironment) -> None:
     """Teleport arm to home, open gripper, force controller IDLE."""
-    env.data.qpos[:8] = env.initial_qpos[:8]
-    env.data.ctrl[:8] = env.initial_ctrl[:8]   # ctrl[7]=255 → gripper open
+    n = env.ndof + 1                             # arm + first finger / gripper actuator
+    env.data.qpos[:n] = env.initial_qpos[:n]
+    env.data.ctrl[:n] = env.initial_ctrl[:n]     # gripper open
     env.data.qvel[:]  = 0.0
     # IMPORTANT: do NOT call open_gripper() here – it sets status=GRASPING
     # and settle() doesn't step the controller, leaving it permanently busy.
@@ -97,8 +104,9 @@ def place_block(
     rng:        np.random.Generator,
 ) -> np.ndarray:
     """Teleport block to a random on-table pose; return settled centre."""
-    x = rng.uniform(*PLACE_X)
-    y = rng.uniform(*PLACE_Y)
+    (x_lo, x_hi), (y_lo, y_hi) = PLACE_REGION[env.spec.name]
+    x = rng.uniform(x_lo, x_hi)
+    y = rng.uniform(y_lo, y_hi)
     z = TABLE_SURFACE_Z + half_size[2]
     yaw = rng.uniform(0.0, 2.0 * np.pi)
     quat = np.array([np.cos(yaw / 2), 0.0, 0.0, np.sin(yaw / 2)])
@@ -109,10 +117,18 @@ def place_block(
     return env.get_object_position(name).copy()
 
 
-def execute(env: FrankaEnvironment, planner: RRTStar, path) -> bool:
+def execute(env: FrankaEnvironment, planner: RRTStar, path, smooth: bool = True) -> bool:
     """Smooth, interpolate, and execute a path. Returns True if completed."""
-    env.execute_path(path, planner)
+    env.execute_path(path, planner, smooth=smooth)
     return wait_idle(env)
+
+
+def plan_straight(env, planner: RRTStar, pos, quat, max_iterations: int):
+    """(path, smooth): a straight TCP line, else an RRT path."""
+    path = plan_cartesian(env, pos, quat)
+    if path is not None:
+        return path, False
+    return planner.plan_to_pose(pos, quat, dt=0.005, max_iterations=max_iterations), True
 
 
 # ---------------------------------------------------------------------------
@@ -168,8 +184,7 @@ def run_trial(
         env.add_collision_exception(block_name)
         res["ik_attempts"]   += 1
         res["plan_attempts"] += 1
-        path = planner.plan_to_pose(
-            cand.grasp_pos, cand.grasp_quat, dt=0.005, max_iterations=800)
+        path, smooth = plan_straight(env, planner, cand.grasp_pos, cand.grasp_quat, 800)
         if path is None:
             if verbose: print("grasp plan FAIL")
             env.clear_collision_exceptions()
@@ -177,7 +192,7 @@ def run_trial(
             continue
         res["ik_successes"]   += 1
         res["plan_successes"] += 1
-        execute(env, planner, path)
+        execute(env, planner, path, smooth)
 
         # Measure EE accuracy
         ee_pos   = get_site_pos(env)
@@ -190,10 +205,9 @@ def run_trial(
         sim_steps(env, 40)
 
         # 4. Lift
-        path = planner.plan_to_pose(
-            cand.lift_pos, cand.grasp_quat, dt=0.005, max_iterations=1500)
+        path, smooth = plan_straight(env, planner, cand.lift_pos, cand.grasp_quat, 1500)
         if path is not None:
-            execute(env, planner, path)
+            execute(env, planner, path, smooth)
         elif verbose:
             print("    [warn] lift plan FAIL", flush=True)
 
@@ -221,11 +235,11 @@ def run_trial(
 # ---------------------------------------------------------------------------
 
 def benchmark(trials_per_block: int = 3, visualize: bool = False, seed: int = 42,
-              ik_solver: str = "mink"):
+              ik_solver: str = "mink", robot: str = "panda"):
     rng = np.random.default_rng(seed)
     np.random.seed(seed)           # RRT sampling, so runs are reproducible
 
-    env = make_blocks_builder().build_env(rate=200.0, ik_solver=ik_solver)
+    env = make_blocks_builder(robot).build_env(rate=200.0, ik_solver=ik_solver)
     _patch_fast_step(env)          # bypass rate.sleep() for headless speed
 
     if visualize:
@@ -238,8 +252,9 @@ def benchmark(trials_per_block: int = 3, visualize: bool = False, seed: int = 42
 
     grasp_planner = GraspPlanner(
         approach_dist=0.12,
-        lift_height=0.22,
+        lift_height=LIFT_HEIGHT[robot],
         table_z=TABLE_SURFACE_Z,
+        robot=env.spec,
     )
 
     all_results = []
@@ -264,7 +279,7 @@ def benchmark(trials_per_block: int = 3, visualize: bool = False, seed: int = 42
             all_results.append(res)
 
     elapsed = time.time() - t_start
-    _print_report(all_results, elapsed, trials_per_block, ik_solver)
+    _print_report(all_results, elapsed, trials_per_block, f"{ik_solver}, robot: {robot}")
 
     if visualize and env.viewer is not None:
         env.viewer.close()
@@ -322,7 +337,9 @@ if __name__ == "__main__":
     ap.add_argument("--trials",    type=int,  default=3)
     ap.add_argument("--visualize", action="store_true")
     ap.add_argument("--seed",      type=int,  default=42)
-    ap.add_argument("--ik",        choices=["mink", "frantik"], default="mink")
+    ap.add_argument("--robot",     choices=["panda", "piperx"], default="panda")
+    ap.add_argument("--ik",        choices=["mink", "frantik", "dls"], default="mink",
+                    help="frantik: Panda only; dls: PiPER X only")
     args = ap.parse_args()
     benchmark(trials_per_block=args.trials, visualize=args.visualize, seed=args.seed,
-              ik_solver=args.ik)
+              ik_solver=args.ik, robot=args.robot)

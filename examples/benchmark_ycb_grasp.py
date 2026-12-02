@@ -23,6 +23,7 @@ Usage::
 
     # Learned grasps from a GraspGen server (graspgen_franka_panda.yml) on a GPU host:
     python benchmark_ycb_grasp.py --planner graspgen --graspgen-host gpu-box --ik frantik
+    python benchmark_ycb_grasp.py --planner antipodal --robot piperx
 
 Set GITHUB_TOKEN in the environment to raise the GitHub API rate limit from
 60 to 5000 requests/hour when downloading many objects.
@@ -51,10 +52,15 @@ from tampanda.scenes.assets import YCBDownloader
 TABLE_Z: float = 0.27
 LIFT_THRESHOLD: float = 0.08         # object must rise ≥ 8 cm to count as success
 HIDE_POS: List[float] = [100.0, 0.0, 0.10]
+_hide_slot: dict = {}                 # object -> x offset, so parked objects do not overlap
 
-# Placement region — within reach and clear of the robot base
-PLACE_X = (0.25, 0.60)
-PLACE_Y = (0.25, 0.58)
+# Placement region (x, y) — within reach and clear of the robot base
+PLACE_REGION = {
+    "panda":  ((0.25, 0.60), (0.25, 0.58)),
+    "piperx": ((-0.12, 0.12), (0.18, 0.32)),
+}
+# the Panda benchmark lifts a little higher than the planners' default
+LIFT_HEIGHT = {"panda": 0.22, "piperx": None}
 
 CAMERAS = ["top_camera", "side_camera", "front_camera"]
 
@@ -74,39 +80,38 @@ DEFAULT_YCB_OBJECTS = [
 # Scene construction
 # ---------------------------------------------------------------------------
 
-def _build_scene(ycb_names: List[str], ik_solver: str = "mink") -> FrankaEnvironment:
+def _hide_pos(name: str) -> np.ndarray:
+    return np.array(HIDE_POS) + [_hide_slot.get(name, 0), 0.0, 0.0]
+
+
+def _build_scene(ycb_names: List[str], ik_solver: str = "mink", robot: str = "panda",
+                 grip_force: Optional[float] = None):
     """Download & build a scene with all selected YCB objects parked off-screen."""
     dl = YCBDownloader()
-    b  = ArmSceneBuilder()
+    b  = ArmSceneBuilder(robot)
     b.add_resource("table", TABLE_SYMBOLIC_TEMPLATE)
-    b.add_object("table", name="simple_table", pos=[0.0, 0.4, 0.0],
+    tx, ty = b.robot.layout.table_pos
+    b.add_object("table", name="simple_table", pos=[tx, ty, 0.0],
                  quat=[0.0, 0.0, 0.0, 1.0])
 
     for name in ycb_names:
         print(f"  Fetching {name} …")
         dl.get(name)  # ensures cached; builder resolves via AssetRegistry
         b.add_resource(f"ycb_{name}", {"type": "ycb", "name": name})
-        b.add_object(f"ycb_{name}", name=name, pos=HIDE_POS)
+        _hide_slot[name] = len(_hide_slot)
+        b.add_object(f"ycb_{name}", name=name, pos=_hide_pos(name))
 
-    return b.build_env(rate=200.0, ik_solver=ik_solver)
+    mode = dict(gripper_mode="force", grip_force=grip_force) if grip_force else {}
+    return b.build_env(rate=200.0, ik_solver=ik_solver, **mode)
 
 
 # ---------------------------------------------------------------------------
 # Fast headless step — bypasses rate.sleep() so the sim runs at max speed
 # ---------------------------------------------------------------------------
 
-def _patch_fast_step(env: FrankaEnvironment) -> None:
-    _dt = env.model.opt.timestep
-
-    def _fast_step():
-        if env._attached is not None:
-            env._apply_attachment()
-        mujoco.mj_step(env.model, env.data)
-        env.sim_time += _dt
-        if env.viewer is not None:
-            env.viewer.sync()
-
-    env.step = _fast_step
+def _patch_fast_step(env) -> None:
+    # env.step itself still runs the attachment and the force gripper
+    env.rate.sleep = lambda: None
 
 
 # ---------------------------------------------------------------------------
@@ -121,8 +126,8 @@ def _sim_steps(env: FrankaEnvironment, n: int) -> None:
 def _reset_robot(env: FrankaEnvironment) -> None:
     """Reset arm to home, open gripper, stop controller."""
     env.reset_arm_to_home()
-    env.data.ctrl[7] = 255          # gripper open (single actuator, ctrl has 8 entries)
-    env.data.qvel[:9] = 0.0
+    env.data.ctrl[env.gripper_ctrl] = env.spec.gripper_open_ctrl
+    env.data.qvel[:len(env.home_qpos)] = 0.0
     env.controller.stop()
     mujoco.mj_forward(env.model, env.data)
     env.ik.update_configuration(env.data.qpos)
@@ -136,10 +141,11 @@ def _place_object(
     yaw:      Optional[float] = None,
 ) -> np.ndarray:
     """Teleport *name* to a random on-table pose; return settled position."""
-    half_z = float(env.get_object_half_size(name)[2])
-    x   = rng.uniform(*PLACE_X)
-    y   = rng.uniform(*PLACE_Y)
-    z   = TABLE_Z + half_z
+    bottom = float(env.get_object_aabb(name)[0][2])    # mesh origins are not at the centre
+    (x_lo, x_hi), (y_lo, y_hi) = PLACE_REGION[env.spec.name]
+    x   = rng.uniform(x_lo, x_hi)
+    y   = rng.uniform(y_lo, y_hi)
+    z   = TABLE_Z - bottom + 0.001
     if yaw is None:
         yaw = rng.uniform(0.0, 2.0 * np.pi)
     quat = np.array([np.cos(yaw / 2), 0.0, 0.0, np.sin(yaw / 2)])
@@ -150,7 +156,7 @@ def _place_object(
 
 
 def _hide_object(env: FrankaEnvironment, name: str) -> None:
-    env.set_object_pose(name, np.array(HIDE_POS, dtype=float))
+    env.set_object_pose(name, _hide_pos(name))
     mujoco.mj_forward(env.model, env.data)
 
 
@@ -190,7 +196,6 @@ def _find_candidates(
     are found or all 8 orientations are exhausted.  The object is left in the
     pose at which candidates were found (or the last rotation if none found).
     """
-    half_z = float(env.get_object_half_size(name)[2])
 
     for step in range(8):
         # Refresh point cloud at current orientation
@@ -336,13 +341,16 @@ def benchmark(
     use_attachment: bool = True,
     collision_margin: float = 0.005,
     grasp_quality: str = "ferrari_canny",
+    robot: str = "panda",
+    grip_force: Optional[float] = None,
 ) -> List[dict]:
     np.random.seed(seed)
     # separate RNG so placements do not depend on how much planning consumed
     place_rng = np.random.default_rng(seed)
 
     print(f"\nBuilding scene with {len(ycb_names)} YCB objects …")
-    env = _build_scene(ycb_names, ik_solver)
+    env = _build_scene(ycb_names, ik_solver, robot, grip_force)
+    lift = LIFT_HEIGHT[robot]
     _patch_fast_step(env)
 
     if visualize:
@@ -358,23 +366,26 @@ def benchmark(
             host=graspgen_host, port=graspgen_port,
             table_z=TABLE_Z,
             approach_dist=0.12,
-            lift_height=0.22,
+            lift_height=lift,
+            robot=env.spec,
         )
         print(f"GraspGen server: {pc_planner.check_server()}")
     elif planner_name == "antipodal":
         pc_planner = AntipodalGraspPlanner(
             table_z=TABLE_Z,
             approach_dist=0.12,
-            lift_height=0.22,
+            lift_height=lift,
             collision_margin=collision_margin,
             quality_metric=grasp_quality,
             seed=seed,
+            robot=env.spec,
         )
     else:
         pc_planner = PointCloudGraspPlanner(
             table_z=TABLE_Z,
             approach_dist=0.12,
-            lift_height=0.22,
+            lift_height=lift,
+            robot=env.spec,
         )
     executor = PickPlaceExecutor(
         env, planner,
@@ -480,8 +491,13 @@ def main():
                     help="GraspGen server host (--planner graspgen)")
     ap.add_argument("--graspgen-port", type=int, default=5556,
                     help="GraspGen server port (--planner graspgen)")
-    ap.add_argument("--ik", choices=["mink", "frantik"], default="mink",
-                    help="IK solver; frantik also enables reachability screening for graspgen")
+    ap.add_argument("--robot", choices=["panda", "piperx"], default="panda")
+    ap.add_argument("--grip-force", type=float, default=None,
+                    help="Force-controlled gripper with this clamping force per finger [N] "
+                         "(default: position-controlled gripper)")
+    ap.add_argument("--ik", choices=["mink", "frantik", "dls"], default="mink",
+                    help="IK solver (frantik: Panda only, dls: PiPER X only); "
+                         "frantik also enables reachability screening for graspgen")
     ap.add_argument("--list-objects", action="store_true",
                     help="Print all available YCB objects and exit")
     args = ap.parse_args()
@@ -510,6 +526,8 @@ def main():
         use_attachment=not args.no_attach,
         collision_margin=args.collision_margin,
         grasp_quality=args.grasp_quality,
+        robot=args.robot,
+        grip_force=args.grip_force,
     )
 
 

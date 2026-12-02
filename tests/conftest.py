@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from tampanda import FrankaEnvironment, SCENE_MJX
+from tampanda.robots import ROBOTS
 from tampanda.symbolic.domains.tabletop import GridDomain, StateManager
 from tampanda.symbolic.domains.tabletop.env_builder import make_symbolic_builder
 
@@ -38,6 +39,12 @@ def random_reachable_poses(model, n, seed=0, margin=0.05):
         mujoco.mj_kinematics(model, d)
         poses.append(site_pose(model, d))
     return poses
+
+
+@pytest.fixture(params=sorted(ROBOTS))
+def robot(request):
+    """Each RobotSpec in turn (panda, piperx)."""
+    return ROBOTS[request.param]
 
 
 @pytest.fixture(scope="module")

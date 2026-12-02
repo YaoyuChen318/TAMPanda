@@ -47,16 +47,18 @@ _POOL = [
 ]
 
 
-def make_blocks_builder() -> ArmSceneBuilder:
+def make_blocks_builder(robot="panda") -> ArmSceneBuilder:
     """Return a SceneBuilder configured for the blocks world domain.
 
     The generated scene is functionally equivalent to scene_blocks.xml:
     - Table body named ``simple_table``; surface geom ``simple_table_surface``
     - 16 blocks ``block_0`` … ``block_15`` parked at x=100
 
-    Pass ``table_geom_name="simple_table_surface"`` when constructing BlocksDomain.
+    Pass ``table_geom_name="simple_table_surface"`` when constructing BlocksDomain,
+    and the working area / offsets from ``env.spec.layout`` for robots other
+    than the Panda.
     """
-    b = ArmSceneBuilder()
+    b = ArmSceneBuilder(robot)
     b.add_resource("table_symbolic",      TABLE_SYMBOLIC_TEMPLATE)
     b.add_resource("block_small",         BLOCK_SMALL_TEMPLATE)
     b.add_resource("block_medium",        BLOCK_MEDIUM_TEMPLATE)
@@ -67,19 +69,23 @@ def make_blocks_builder() -> ArmSceneBuilder:
 
     b._options = {
         "timestep":      "0.005",
-        "iterations":    "5",
-        "ls_iterations": "8",
+        # stiff contacts with elliptic cones and noslip (scenes/physics.py) need
+        # more solver work: at 5 / 8 squeezed objects shot out of the fingers
+        "iterations":    "50",
+        "ls_iterations": "50",
         "integrator":    "implicitfast",
         "solver":        "Newton",
         "density":       "1.2",
         "viscosity":     "0.01",
     }
+    b._options.update(b.robot.scene_options)
     b._option_flags    = {"eulerdamp": "disable"}
     b._custom_numerics = {"max_contact_points": "12"}
 
-    # Table: same world position and orientation as scene_blocks.xml
+    # placed per robot (spec.layout); for the Panda as in scene_blocks.xml
+    tx, ty = b.robot.layout.table_pos
     b.add_object("table_symbolic", name="simple_table",
-                 pos=[0.0, 0.4, 0.0], quat=[0.0, 0.0, 0.0, 1.0])
+                 pos=[tx, ty, 0.0], quat=[0.0, 0.0, 0.0, 1.0])
 
     # Block pool
     color_idx = 0

@@ -4,6 +4,7 @@ built on MuJoCo and MINK.
 """
 
 from tampanda.environments.franka_env import FrankaEnvironment
+from tampanda.environments.piperx_env import PiperXEnvironment
 from tampanda.environments.mobile_env import MobileEnvironment
 from tampanda.environments.assets import (
     SCENE_DEFAULT,
@@ -42,6 +43,7 @@ __version__ = "1.0.0"
 
 __all__ = [
     "FrankaEnvironment",
+    "PiperXEnvironment",
     "MobileEnvironment",
     "SCENE_DEFAULT",
     "SCENE_SYMBOLIC",

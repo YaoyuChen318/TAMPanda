@@ -205,7 +205,7 @@ def _build_env(args) -> tuple:
     )
 
     state_manager = StateManager(grid, env)
-    grasp_planner = GraspPlanner(table_z=grid.table_height)
+    grasp_planner = GraspPlanner(table_z=grid.table_height, robot=env.spec)
 
     # ActionFeasibilityChecker is used for no-drop path; also provides
     # verify_reachability.  It overrides env.step with an attachment-aware
@@ -845,14 +845,14 @@ def _check_put_ik(
         transport_q = env.ik.configuration.q[:env.ndof].copy()
 
         # 3. Teleport arm to transport_q, place cylinder at grasp-contact position
-        #    (so rel_pos is correct ≈ [0,0,GRASP_CONTACT_OFFSET]), then attach.
-        from tampanda.planners.grasp_planner import GRASP_CONTACT_OFFSET
+        #    (so rel_pos is correct ≈ [0,0,contact_offset]), then attach.
+        contact_offset = env.spec.gripper.contact_offset
         env.data.qpos[:env.ndof] = transport_q
         mujoco.mj_forward(env.model, env.data)
         ee_pos_t = env.data.site_xpos[env._ee_site_id].copy()
         ee_mat_t = env.data.site_xmat[env._ee_site_id].reshape(3, 3).copy()
         cyl_idx = int(cyl.split("_")[1])
-        cyl_world_pos = ee_pos_t + ee_mat_t @ np.array([0.0, 0.0, GRASP_CONTACT_OFFSET])
+        cyl_world_pos = ee_pos_t + ee_mat_t @ np.array([0.0, 0.0, contact_offset])
         state_manager._set_cylinder_position(cyl_idx, cyl_world_pos[0], cyl_world_pos[1], cyl_world_pos[2])
         mujoco.mj_forward(env.model, env.data)
         env.attach_object_to_ee(cyl)
@@ -982,17 +982,17 @@ def _check_put_from_transport(
         transport_q = env.ik.configuration.q[:env.ndof].copy()
 
         # 3. Teleport arm to transport_q, place cylinder at grasp-contact position
-        #    so rel_pos is correct (~[0,0,GRASP_CONTACT_OFFSET]), then attach.
-        from tampanda.planners.grasp_planner import GRASP_CONTACT_OFFSET
+        #    so rel_pos is correct (~[0,0,contact_offset]), then attach.
+        contact_offset = env.spec.gripper.contact_offset
         env.data.qpos[:env.ndof] = transport_q
         mujoco.mj_forward(env.model, env.data)
         ee_pos_t = env.data.site_xpos[env._ee_site_id].copy()
         ee_mat_t = env.data.site_xmat[env._ee_site_id].reshape(3, 3).copy()
         cyl_idx = int(cyl.split("_")[1])
-        cyl_world_pos = ee_pos_t + ee_mat_t @ np.array([0.0, 0.0, GRASP_CONTACT_OFFSET])
+        cyl_world_pos = ee_pos_t + ee_mat_t @ np.array([0.0, 0.0, contact_offset])
         state_manager._set_cylinder_position(cyl_idx, cyl_world_pos[0], cyl_world_pos[1], cyl_world_pos[2])
         mujoco.mj_forward(env.model, env.data)
-        env.attach_object_to_ee(cyl)  # now rel_pos ≈ [0,0,GRASP_CONTACT_OFFSET]
+        env.attach_object_to_ee(cyl)  # now rel_pos ≈ [0,0,contact_offset]
 
         # 4. Compute put target geometry (same as execution and _check_put).
         _radius, half_height = StateManager.CYLINDER_SPECS[cyl_idx]
@@ -1128,13 +1128,13 @@ def _precompute_put_candidates(
 
             # Place cylinder at grasp-contact position so rel_pos is correct,
             # then attach. (Hidden cylinder at [100,0,50] would give wrong rel_pos.)
-            from tampanda.planners.grasp_planner import GRASP_CONTACT_OFFSET
+            contact_offset = env.spec.gripper.contact_offset
             env.data.qpos[:env.ndof] = transport_q
             mujoco.mj_forward(env.model, env.data)
             ee_pos_t = env.data.site_xpos[env._ee_site_id].copy()
             ee_mat_t = env.data.site_xmat[env._ee_site_id].reshape(3, 3).copy()
             cyl_idx  = int(focus_cyl.split("_")[1])
-            cyl_world_pos = ee_pos_t + ee_mat_t @ np.array([0.0, 0.0, GRASP_CONTACT_OFFSET])
+            cyl_world_pos = ee_pos_t + ee_mat_t @ np.array([0.0, 0.0, contact_offset])
             state_manager._set_cylinder_position(
                 cyl_idx, cyl_world_pos[0], cyl_world_pos[1], cyl_world_pos[2]
             )

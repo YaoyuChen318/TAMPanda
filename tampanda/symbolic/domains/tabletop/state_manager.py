@@ -121,20 +121,22 @@ class StateManager(BaseStateManager):
         """Return the canonical FRONT-grasp transport pose (pos, quat).
 
         This is the EE target used when the arm holds a cylinder above the
-        table: grid centre in XY, 35 cm above the table surface, FRONT
-        orientation (EE body-Z along world +Y, fingers along X).
+        table: grid centre in XY, ``spec.layout.transport_height`` above the
+        table (35 cm for the Panda), FRONT orientation (EE body-Z along world
+        +Y; ``spec.layout.transport_quat``).
 
         Used by both set_from_grounded_state (feasibility checker initialisation)
         and execution code (_go_to_transport in demos) so both always start from
         the same configuration.
         """
-        front_quat = np.array([-0.5, 0.5, 0.5, 0.5])
+        layout = self.env.spec.layout
+        front_quat = np.array(layout.transport_quat)
         cell_xs = [info['center'][0] for info in self.grid.cells.values()]
         cell_ys = [info['center'][1] for info in self.grid.cells.values()]
         transport_pos = np.array([
             float(np.mean(cell_xs)),
             float(np.mean(cell_ys)) - 0.05,   # slightly toward robot
-            self.grid.table_height + 0.35,     # 35 cm above table
+            self.grid.table_height + layout.transport_height,
         ])
         return transport_pos, front_quat
 
@@ -152,8 +154,6 @@ class StateManager(BaseStateManager):
         Args:
             state: Dictionary with 'cylinders', 'gripper_empty', and 'holding' keys
         """
-        from tampanda.planners.grasp_planner import GRASP_CONTACT_OFFSET
-
         # Clear any previous kinematic attachment (also clears collision_held_body)
         self.env.detach_object()
 
@@ -201,7 +201,7 @@ class StateManager(BaseStateManager):
             ee_mat = self.env.data.site_xmat[self.env._ee_site_id].reshape(3, 3).copy()
 
             # Place the cylinder at the EE contact point
-            rel_pos = np.array([0.0, 0.0, GRASP_CONTACT_OFFSET])
+            rel_pos = np.array([0.0, 0.0, self.env.spec.gripper.contact_offset])
             cyl_world_pos = ee_pos + ee_mat @ rel_pos
             self._set_cylinder_position(
                 cyl_idx, cyl_world_pos[0], cyl_world_pos[1], cyl_world_pos[2]

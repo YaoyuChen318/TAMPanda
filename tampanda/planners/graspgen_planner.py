@@ -6,7 +6,9 @@ GraspGen's code and weights are licensed for non-commercial use only.
 
 GraspGen's Franka frame is the hand base with fingers along X; the MuJoCo hand
 has them along Y, so ``T_hand = T_graspgen @ Rz(±90°)``.  Both signs are kept
-since they differ in joint-7 reachability.
+since they differ in last-joint reachability.  For another robot the Franka
+grasps are moved along the approach axis so its finger pads land where the
+Franka pads would (``robot.gripper``); its opening must cover the Franka's 8 cm.
 """
 
 from typing import List, Optional
@@ -14,11 +16,11 @@ from typing import List, Optional
 import numpy as np
 
 from tampanda.planners.grasp_planner import GraspCandidate, GraspPlanner, GraspType, filter_reachable
-from tampanda.robots import PANDA
+from tampanda.robots import PANDA, RobotSpec
 
 HAND_TO_SITE_Z: float = PANDA.gripper.hand_to_tcp
-_FINGERTIP_Z: float = HAND_TO_SITE_Z + PANDA.gripper.fingertip_below   # for the table check
-_FINGER_HALF_OPEN: float = PANDA.gripper.max_opening / 2
+# finger pad centre along +Z of GraspGen's Franka hand frame
+GRASPGEN_PAD_Z: float = PANDA.gripper.hand_to_tcp + PANDA.gripper.contact_offset
 
 _RZ_POS90 = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
 _RZ_NEG90 = _RZ_POS90.T
@@ -106,17 +108,22 @@ class GraspGenPlanner:
         topk_num_grasps: int = 100,
         grasp_threshold: float = -1.0,
         approach_dist: float = 0.12,
-        lift_height: float = 0.20,
+        lift_height: Optional[float] = None,
         table_z: Optional[float] = 0.27,
         table_clearance: float = 0.01,
         gripper: str = "franka_panda",
         client: Optional[GraspGenClient] = None,
+        robot: RobotSpec = PANDA,
     ):
         self.num_grasps = num_grasps
         self.topk_num_grasps = topk_num_grasps
         self.grasp_threshold = grasp_threshold
         self.approach_dist = float(approach_dist)
-        self.lift_height = float(lift_height)
+        self.lift_height = float(robot.grasp_lift_height if lift_height is None else lift_height)
+        self.robot = robot
+        g = robot.gripper
+        # GraspGen hand origin -> this robot's TCP along the approach axis
+        self._to_tcp = g.hand_to_tcp + (GRASPGEN_PAD_Z - (g.hand_to_tcp + g.contact_offset))
         self.table_z = table_z
         self.table_clearance = float(table_clearance)
         self.gripper = gripper
@@ -163,17 +170,18 @@ class GraspGenPlanner:
 
     def _make_candidate(self, T_gg: np.ndarray, Rz: np.ndarray, conf: float) -> Optional[GraspCandidate]:
         R_hand = T_gg[:3, :3] @ Rz
-        p_hand = T_gg[:3, 3]
         approach_dir = R_hand[:, 2]
+        grasp_pos = T_gg[:3, 3] + approach_dir * self._to_tcp
+        g = self.robot.gripper
 
         if self.table_z is not None:
             floor = self.table_z + self.table_clearance
-            fingertips = [p_hand + R_hand @ np.array([0.0, s * _FINGER_HALF_OPEN, _FINGERTIP_Z])
+            p_hand = grasp_pos - approach_dir * g.hand_to_tcp
+            fingertips = [grasp_pos + R_hand @ np.array([0.0, s * g.max_opening / 2, g.fingertip_below])
                           for s in (-1.0, 1.0)]
             if p_hand[2] < floor or min(f[2] for f in fingertips) < floor:
                 return None
 
-        grasp_pos = p_hand + approach_dir * HAND_TO_SITE_Z
         approach_pos = grasp_pos - approach_dir * self.approach_dist
         if self.table_z is not None and approach_pos[2] < self.table_z + self.table_clearance:
             return None

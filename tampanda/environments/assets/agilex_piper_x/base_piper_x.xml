@@ -32,7 +32,8 @@
   </asset>
 
   <worldbody>
-    <body name="base_link" childclass="piper_x">
+    <geom name="piper_pedestal" size="0.06 0.06 0.135" pos="0 0 0.135" type="box" rgba="0.35 0.35 0.38 1"/>
+    <body name="base_link" childclass="piper_x" pos="0 0 0.27">
       <inertial pos="-0.00473641 2.56829e-05 0.0414515" quat="0.70428 0.0342876 0.0339752 0.708279" mass="1.02" diaginertia="0.00282612 0.00269117 0.000879394"/>
       <geom pos="1.52656e-16 -1.11173e-18 -5.27356e-16" quat="1 0 0 0" mesh="base_link"/>
       <body name="link1" pos="0 0 0.123" quat="2.67949e-08 0 0 1" gravcomp="1">
@@ -70,17 +71,17 @@
                       <camera name="wrist_camera" quat="0.10079 0.699887 0.699887 0.10079" pos="0.05 0 0.05" fovy="75"/>
                       <body name="gripper_link1" pos="0 0 0.138" quat="0.707107 0.707107 0 0" gravcomp="1">
                         <inertial pos="0.000651232 -0.049193 0.00972259" quat="0.532982 0.46647 -0.433158 0.557413" mass="0.025" diaginertia="1.45229e-05 1.08509e-05 5.07976e-06"/>
-                        <joint name="gripper_joint1" class="finger" type="slide" range="0 0.05" actuatorfrcrange="-100 100"/>
+                        <joint name="gripper_joint1" class="finger" type="slide" solreflimit="0.004" range="0 0.05" actuatorfrcrange="-100 100" armature="0.1"/>
                         <geom pos="-7.64363e-18 5.89806e-16 -1.16226e-16" quat="1 0 0 0" condim="4" friction="0.1 0 0" solref="0.004" solimp="0.99 0.999 0.0005" mesh="gripper_link1"/>
                         <geom name="gripper_link1_pad" size="0.011 0.001 0.0165" pos="0 -0.0165 0.0005" quat="0.707107 -0.707107 0 0" type="box" condim="4" friction="0.1 0 0" solref="0.004" solimp="0.99 0.999 0.0005" rgba="0.15 0.15 0.15 1" mass="0"/>
-                        <site name="touch_left_site" size="0.028 0.006 0.035" pos="0 -0.033 0.002" quat="0.707107 -0.707107 0 0" type="box" group="4" rgba="0.2 0.9 0.2 0.3"/>
+                        <site name="left_touch_site" size="0.028 0.006 0.035" pos="0 -0.033 0.002" quat="0.707107 -0.707107 0 0" type="box" group="4" rgba="0.2 0.9 0.2 0.3"/>
                       </body>
                       <body name="gripper_link2" pos="0 0 0.138" quat="1.89469e-08 1.89469e-08 -0.707107 -0.707107" gravcomp="1">
                         <inertial pos="0.000651232 -0.049193 0.00972259" quat="0.532982 0.46647 -0.433158 0.557413" mass="0.025" diaginertia="1.45229e-05 1.08509e-05 5.07976e-06"/>
-                        <joint name="gripper_joint2" class="finger" type="slide" range="-0.05 0" actuatorfrcrange="-100 100" axis="0 0 -1"/>
+                        <joint name="gripper_joint2" class="finger" type="slide" solreflimit="0.004" range="-0.05 0" actuatorfrcrange="-100 100" armature="0.1" axis="0 0 -1"/>
                         <geom pos="-7.64363e-18 5.89806e-16 -1.16226e-16" quat="1 0 0 0" condim="4" friction="0.1 0 0" solref="0.004" solimp="0.99 0.999 0.0005" mesh="gripper_link2"/>
                         <geom name="gripper_link2_pad" size="0.011 0.001 0.0165" pos="-2.67949e-11 -0.0165 0.0005" quat="1.89469e-08 -1.89469e-08 0.707107 0.707107" type="box" condim="4" friction="0.1 0 0" solref="0.004" solimp="0.99 0.999 0.0005" rgba="0.15 0.15 0.15 1" mass="0"/>
-                        <site name="touch_right_site" size="0.028 0.006 0.035" pos="-1.0718e-10 -0.033 0.002" quat="1.89469e-08 -1.89469e-08 0.707107 0.707107" type="box" group="4" rgba="0.2 0.9 0.2 0.3"/>
+                        <site name="right_touch_site" size="0.028 0.006 0.035" pos="-1.0718e-10 -0.033 0.002" quat="1.89469e-08 -1.89469e-08 0.707107 0.707107" type="box" group="4" rgba="0.2 0.9 0.2 0.3"/>
                       </body>
                     </body>
                   </body>
@@ -98,6 +99,9 @@
     <exclude body1="gripper_base" body2="gripper_link1"/>
     <exclude body1="gripper_base" body2="gripper_link2"/>
     <exclude body1="gripper_link1" body2="gripper_link2"/>
+    <exclude body1="base_link" body2="link2"/>
+    <exclude body1="link4" body2="flange_link"/>
+    <exclude body1="link4" body2="link6"/>
   </contact>
 
   <equality>
@@ -117,7 +121,7 @@
   <sensor>
     <force site="ft_site" name="wrist_force"/>
     <torque site="ft_site" name="wrist_torque"/>
-    <touch site="touch_left_site" name="touch_left"/>
-    <touch site="touch_right_site" name="touch_right"/>
+    <touch site="left_touch_site" name="left_touch"/>
+    <touch site="right_touch_site" name="right_touch"/>
   </sensor>
 </mujoco>

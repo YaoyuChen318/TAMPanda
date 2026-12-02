@@ -54,10 +54,8 @@ from typing import List, Optional
 import numpy as np
 from scipy.spatial import ConvexHull, QhullError
 
-from tampanda.robots import PANDA
-from tampanda.planners.grasp_planner import (
-    GRASP_CONTACT_OFFSET, GraspCandidate, GraspPlanner, GraspType,
-)
+from tampanda.robots import PANDA, RobotSpec
+from tampanda.planners.grasp_planner import GraspCandidate, GraspPlanner, GraspType, flip_fingers
 
 
 # Minimum number of points required for a reliable PCA fit.
@@ -222,15 +220,6 @@ def _fit_obb(
 
 # --- AntipodalGraspPlanner ---
 
-# Panda hand geometry in the hand body frame (base_panda.xml, fingers open).
-_PAD_Z = (0.0954, 0.1119)        # fingertip pad extent along the approach axis
-_PAD_CENTER_Z = PANDA.gripper.hand_to_tcp + PANDA.gripper.contact_offset
-_PAD_HALF_X = 0.0090
-_FINGER_Y = (0.040, 0.062)       # |y| extent of one open finger (pad + finger body)
-_FINGER_Z = (0.0584, 0.1126)     # finger base to tip
-_FINGER_HALF_X = 0.011
-_PALM_HALF = (0.040, 0.100)      # hand_capsule half extents in x, y
-_PALM_Z = (-0.010, 0.070)
 
 
 _JOGGLE_TOL = 1e-6  # Qhull "QJ" joggle; smaller epsilons count as zero
@@ -338,7 +327,7 @@ class AntipodalGraspPlanner:
     def __init__(
         self,
         approach_dist: float = 0.12,
-        lift_height: float = 0.20,
+        lift_height: Optional[float] = None,
         table_z: Optional[float] = 0.27,
         table_clearance: float = 0.01,
         collision_margin: float = 0.005,
@@ -354,9 +343,14 @@ class AntipodalGraspPlanner:
         min_points: int = 3,
         max_candidates: int = 30,
         seed: Optional[int] = 0,
+        robot: RobotSpec = PANDA,
     ):
+        self.robot = robot
+        self.gripper = robot.gripper
+        self.hand = robot.gripper.hand          # collision boxes in the hand frame, fingers open
+        self._pad_center_z = robot.gripper.hand_to_tcp + robot.gripper.contact_offset
         self.approach_dist = float(approach_dist)
-        self.lift_height = float(lift_height)
+        self.lift_height = float(robot.grasp_lift_height if lift_height is None else lift_height)
         self.table_z = table_z
         self.table_clearance = float(table_clearance)
         self.collision_margin = float(collision_margin)
@@ -371,7 +365,7 @@ class AntipodalGraspPlanner:
         self.n_samples = n_samples
         self.angles = np.linspace(-np.pi / 2, np.pi / 2, n_angles)
         self.depths = np.asarray(depths, dtype=np.float64)
-        self.shifts = np.linspace(-_FINGER_Y[0], _FINGER_Y[0], n_shifts)
+        self.shifts = np.linspace(-self.hand.finger_y[0], self.hand.finger_y[0], n_shifts)
         self.min_points = min_points
         self.max_candidates = max_candidates
         self._rng = np.random.default_rng(seed)
@@ -430,7 +424,10 @@ class AntipodalGraspPlanner:
             ranked.sort(key=lambda p: p[0], reverse=True)
         else:
             ranked = [(s, c, R) for s, c, R, _, _ in poses]
-        return [self._make_candidate(c, R, s) for s, c, R in self._diverse(ranked)]
+        candidates = [self._make_candidate(c, R, s) for s, c, R in self._diverse(ranked)]
+        if self.robot.grasp_flip_fingers:
+            candidates = [g for c in candidates for g in (c, flip_fingers(c))]
+        return candidates
 
     @staticmethod
     def _local_frame(pts, normals, i, radius: float = 0.012):
@@ -465,17 +462,18 @@ class AntipodalGraspPlanner:
         m, sweep = self.collision_margin, self.approach_dist
         coll = pts if len(obstacles) == 0 else np.vstack([pts, obstacles])
         q = (coll - seed_pt) @ R
-        near = (np.abs(q[:, 0]) < _PALM_HALF[0] + m) & (np.linalg.norm(q, axis=1) < 0.25)
+        near = (np.abs(q[:, 0]) < self.hand.palm_half[0] + m) & (np.linalg.norm(q, axis=1) < 0.25)
         q = q[near]
         qx, qy, qz = q[:, 0], q[:, 1], q[:, 2]
 
         # (depth, point) and (shift, point) grids
-        zh = qz[None, :] - self.depths[:, None] + _PAD_CENTER_Z
+        zh = qz[None, :] - self.depths[:, None] + self._pad_center_z
         ay = np.abs(qy[None, :] - self.shifts[:, None])
-        palm_xy = (np.abs(qx) < _PALM_HALF[0] + m)[None, :] & (ay < _PALM_HALF[1] + m)
-        palm_z = (zh > _PALM_Z[0] - sweep) & (zh < _PALM_Z[1] + m)
-        fing_xy = (np.abs(qx) < _FINGER_HALF_X + m)[None, :] & (ay > _FINGER_Y[0]) & (ay < _FINGER_Y[1] + m)
-        fing_z = (zh > _FINGER_Z[0] - sweep) & (zh < _FINGER_Z[1] + m)
+        palm_xy = (np.abs(qx) < self.hand.palm_half[0] + m)[None, :] & (ay < self.hand.palm_half[1] + m)
+        palm_z = (zh > self.hand.palm_z[0] - sweep) & (zh < self.hand.palm_z[1] + m)
+        fing_xy = ((np.abs(qx) < self.hand.finger_half_x + m)[None, :]
+                   & (ay > self.hand.finger_y[0]) & (ay < self.hand.finger_y[1] + m))
+        fing_z = (zh > self.hand.finger_z[0] - sweep) & (zh < self.hand.finger_z[1] + m)
         hit = (palm_xy[:, None, :] & palm_z[None, :, :]) | (fing_xy[:, None, :] & fing_z[None, :, :])
         collides = hit.any(axis=2)                    # (S, D)
 
@@ -492,9 +490,10 @@ class AntipodalGraspPlanner:
         depth, shift = self.depths[d_idx], self.shifts[s_idx]
 
         obj = (pts - seed_pt) @ R
-        between = ((np.abs(obj[:, 0]) < _PAD_HALF_X) & (np.abs(obj[:, 1] - shift) < _FINGER_Y[0])
-                   & (obj[:, 2] - depth + _PAD_CENTER_Z > _PAD_Z[0])
-                   & (obj[:, 2] - depth + _PAD_CENTER_Z < _PAD_Z[1]))
+        between = ((np.abs(obj[:, 0]) < self.hand.pad_half_x)
+                   & (np.abs(obj[:, 1] - shift) < self.hand.finger_y[0])
+                   & (obj[:, 2] - depth + self._pad_center_z > self.hand.pad_z[0])
+                   & (obj[:, 2] - depth + self._pad_center_z < self.hand.pad_z[1]))
         n_between = int(between.sum())
         if n_between < self.min_points:
             return None
@@ -532,11 +531,11 @@ class AntipodalGraspPlanner:
     def _above_table_grid(self, R, seed_pt) -> np.ndarray:
         """(S, D) mask: hand at grasp and pre-grasp stays above the table."""
         floor = self.table_z + self.table_clearance
-        corners = np.array([[sx * _PALM_HALF[0], sy * _PALM_HALF[1], z]
-                            for sx in (-1, 1) for sy in (-1, 1) for z in _PALM_Z]
-                           + [[sx * _FINGER_HALF_X, sy * _FINGER_Y[1], _FINGER_Z[1]]
+        corners = np.array([[sx * self.hand.palm_half[0], sy * self.hand.palm_half[1], z]
+                            for sx in (-1, 1) for sy in (-1, 1) for z in self.hand.palm_z]
+                           + [[sx * self.hand.finger_half_x, sy * self.hand.finger_y[1], self.hand.finger_z[1]]
                               for sx in (-1, 1) for sy in (-1, 1)])
-        cz = corners @ R[2] - _PAD_CENTER_Z * R[2, 2]
+        cz = corners @ R[2] - self._pad_center_z * R[2, 2]
         lowest = seed_pt[2] + cz.min() + self.shifts[:, None] * R[2, 1] + self.depths[None, :] * R[2, 2]
         lowest_pre = lowest - self.approach_dist * R[2, 2] if R[2, 2] > 0 else lowest
         return (lowest >= floor) & (lowest_pre >= floor)
@@ -557,7 +556,7 @@ class AntipodalGraspPlanner:
 
     def _make_candidate(self, center: np.ndarray, R: np.ndarray, score: float) -> GraspCandidate:
         approach_dir = R[:, 2]
-        grasp_pos = center - approach_dir * GRASP_CONTACT_OFFSET
+        grasp_pos = center - approach_dir * self.gripper.contact_offset
         return GraspCandidate(
             grasp_type=GraspType.SIX_DOF,
             grasp_quat=GraspPlanner._rotmat_to_quat(R),

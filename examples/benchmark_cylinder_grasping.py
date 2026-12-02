@@ -32,8 +32,11 @@ from tampanda.symbolic.domains.tabletop.env_builder import make_symbolic_builder
 TABLE_SURFACE_Z: float = 0.27
 LIFT_THRESHOLD:  float = 0.08   # cylinder must rise ≥ 8 cm
 
-PLACE_X = (0.20, 0.55)
-PLACE_Y = (0.35, 0.60)
+# placement region (x, y) per robot
+PLACE_REGION = {
+    "panda":  ((0.20, 0.55), (0.35, 0.60)),
+    "piperx": ((-0.12, 0.12), (0.18, 0.32)),
+}
 
 CYLINDER_NAMES = ["cylinder_0", "cylinder_1", "cylinder_2"]
 
@@ -75,8 +78,9 @@ def get_ee_pos(env: FrankaEnvironment) -> np.ndarray:
 
 
 def reset_robot(env: FrankaEnvironment) -> None:
-    env.data.qpos[:8] = env.initial_qpos[:8]
-    env.data.ctrl[:8] = env.initial_ctrl[:8]
+    n = env.ndof + 1                             # arm + first finger / gripper actuator
+    env.data.qpos[:n] = env.initial_qpos[:n]
+    env.data.ctrl[:n] = env.initial_ctrl[:n]
     env.data.qvel[:]  = 0.0
     env.controller.stop()
     mujoco.mj_forward(env.model, env.data)
@@ -131,7 +135,7 @@ def run_ik_trial(
         res["ik_ok"] = False
         if verbose: print("    approach IK FAIL")
         return res
-    env.move_to_compensated(env.ik.configuration.q[:7])
+    env.move_to_compensated(env.ik.configuration.q[:env.ndof])
     _wait_idle(env)
 
     # 2. Grasp descent (slow interpolation)
@@ -140,7 +144,7 @@ def run_ik_trial(
         res["ik_ok"] = False
         if verbose: print("    grasp IK FAIL")
         return res
-    env.move_to_compensated(env.ik.configuration.q[:7], step_size=0.003)
+    env.move_to_compensated(env.ik.configuration.q[:env.ndof], step_size=0.003)
     _wait_idle(env)
 
     res["ee_err_mm"] = float(np.linalg.norm(get_ee_pos(env) - candidate.grasp_pos) * 1000)
@@ -158,7 +162,7 @@ def run_ik_trial(
         env.detach_object()
         if verbose: print("    lift IK FAIL")
         return res
-    env.move_to_compensated(env.ik.configuration.q[:7], step_size=0.003)
+    env.move_to_compensated(env.ik.configuration.q[:env.ndof], step_size=0.003)
     _wait_idle(env)
     env.detach_object()
 
@@ -260,10 +264,11 @@ def run_rrt_trial(
 # Benchmark loop
 # ---------------------------------------------------------------------------
 
-def benchmark(trials_per_cylinder: int = 3, visualize: bool = False, seed: int = 42):
+def benchmark(trials_per_cylinder: int = 3, visualize: bool = False, seed: int = 42,
+              robot: str = "panda"):
     rng = np.random.default_rng(seed)
 
-    env = make_symbolic_builder().build_env(rate=200.0)
+    env = make_symbolic_builder(robot).build_env(rate=200.0)
 
     if visualize:
         env.launch_viewer()
@@ -276,7 +281,7 @@ def benchmark(trials_per_cylinder: int = 3, visualize: bool = False, seed: int =
     planner.step_size        = 0.2
     planner.goal_sample_rate = 0.2
 
-    grasp_planner = GraspPlanner(table_z=TABLE_SURFACE_Z)
+    grasp_planner = GraspPlanner(table_z=TABLE_SURFACE_Z, robot=env.spec)
 
     # Query cylinder half-sizes from model
     half_sizes = {name: env.get_object_half_size(name) for name in CYLINDER_NAMES}
@@ -290,8 +295,9 @@ def benchmark(trials_per_cylinder: int = 3, visualize: bool = False, seed: int =
         print(f"\n[{cyl_name}  r={half_size[0]*100:.1f}cm  h={half_size[2]*100:.0f}cm]")
 
         for trial in range(trials_per_cylinder):
-            x = rng.uniform(*PLACE_X)
-            y = rng.uniform(*PLACE_Y)
+            (x_lo, x_hi), (y_lo, y_hi) = PLACE_REGION[robot]
+            x = rng.uniform(x_lo, x_hi)
+            y = rng.uniform(y_lo, y_hi)
             print(f"  trial {trial+1}: place at ({x:.3f}, {y:.3f})")
 
             # --- Direct IK trial ---
@@ -378,5 +384,7 @@ if __name__ == "__main__":
     ap.add_argument("--trials",    type=int,  default=3)
     ap.add_argument("--visualize", action="store_true")
     ap.add_argument("--seed",      type=int,  default=42)
+    ap.add_argument("--robot",     choices=["panda", "piperx"], default="panda")
     args = ap.parse_args()
-    benchmark(trials_per_cylinder=args.trials, visualize=args.visualize, seed=args.seed)
+    benchmark(trials_per_cylinder=args.trials, visualize=args.visualize, seed=args.seed,
+              robot=args.robot)

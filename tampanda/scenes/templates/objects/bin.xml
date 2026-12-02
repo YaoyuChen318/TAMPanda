@@ -1,10 +1,10 @@
+<!-- Plastic bin 12 x 12 x 7 cm outside, 1 cm floor, 1 cm walls (polypropylene 900 kg/m^3);
+     origin at the centre of the floor's underside; pad friction plastic 0.4 -->
 <body pos="0 0 0">
   <joint name="_freejoint" type="free"/>
-  <!-- bin 12x12x7cm outer, 10x10x6cm inner: mass=0.180 kg -->
-  <inertial mass="0.180" pos="0 0 0.035" diaginertia="0.0006 0.0006 0.0006"/>
-  <geom name="_geom"          type="box" size="0.06  0.06  0.005" pos="0      0      0.005" rgba="0.18 0.35 0.72 1.00" solimp="0.99 0.99 0.01" solref="0.02 1"/>
-  <geom name="_wall_right"    type="box" size="0.005 0.06  0.035" pos="0.055  0      0.035" rgba="0.35 0.55 0.88 0.95" solimp="0.99 0.99 0.01" solref="0.02 1"/>
-  <geom name="_wall_left"     type="box" size="0.005 0.06  0.035" pos="-0.055 0      0.035" rgba="0.35 0.55 0.88 0.95" solimp="0.99 0.99 0.01" solref="0.02 1"/>
-  <geom name="_wall_front"    type="box" size="0.05  0.005 0.035" pos="0      0.055  0.035" rgba="0.35 0.55 0.88 0.95" solimp="0.99 0.99 0.01" solref="0.02 1"/>
-  <geom name="_wall_back"     type="box" size="0.05  0.005 0.035" pos="0      -0.055 0.035" rgba="0.35 0.55 0.88 0.95" solimp="0.99 0.99 0.01" solref="0.02 1"/>
+  <geom name="_geom"       type="box" size="0.06  0.06  0.005" pos="0      0      0.005" rgba="0.18 0.35 0.72 1.00" density="900" friction="0.4 0.004 0.0001" condim="4" solref="0.004 1" solimp="0.99 0.999 0.0005 0.5 2"/>
+  <geom name="_wall_right" type="box" size="0.005 0.06  0.035" pos="0.055  0      0.035" rgba="0.35 0.55 0.88 0.95" density="900" friction="0.4 0.004 0.0001" condim="4" solref="0.004 1" solimp="0.99 0.999 0.0005 0.5 2"/>
+  <geom name="_wall_left"  type="box" size="0.005 0.06  0.035" pos="-0.055 0      0.035" rgba="0.35 0.55 0.88 0.95" density="900" friction="0.4 0.004 0.0001" condim="4" solref="0.004 1" solimp="0.99 0.999 0.0005 0.5 2"/>
+  <geom name="_wall_front" type="box" size="0.05  0.005 0.035" pos="0      0.055  0.035" rgba="0.35 0.55 0.88 0.95" density="900" friction="0.4 0.004 0.0001" condim="4" solref="0.004 1" solimp="0.99 0.999 0.0005 0.5 2"/>
+  <geom name="_wall_back"  type="box" size="0.05  0.005 0.035" pos="0      -0.055 0.035" rgba="0.35 0.55 0.88 0.95" density="900" friction="0.4 0.004 0.0001" condim="4" solref="0.004 1" solimp="0.99 0.999 0.0005 0.5 2"/>
 </body>

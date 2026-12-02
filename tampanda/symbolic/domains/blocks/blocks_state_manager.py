@@ -12,7 +12,7 @@ import re
 
 from tampanda.symbolic.base_domain import BaseStateManager
 from tampanda.symbolic.domains.blocks.blocks_domain import BlocksDomain
-from tampanda.planners.grasp_planner import GraspPlanner, GraspCandidate, GRASP_CONTACT_OFFSET
+from tampanda.planners.grasp_planner import GraspPlanner, GraspCandidate
 
 
 class BlocksStateManager(BaseStateManager):
@@ -44,14 +44,14 @@ class BlocksStateManager(BaseStateManager):
         
         Args:
             domain: BlocksDomain instance
-            env: FrankaEnvironment instance
+            env: arm environment (FrankaEnvironment, PiperXEnvironment)
         """
         self.domain = domain
         self.env = env
         self.model = env.get_model()
         self.data = env.get_data()
         self.gripper_holding = None  # Track what gripper is holding (block_idx or None)
-        self.grasp_planner = GraspPlanner(table_z=domain.table_height)
+        self.grasp_planner = GraspPlanner(table_z=domain.table_height, robot=env.spec)
     
     def _get_block_pose(self, block_idx: int) -> Tuple[np.ndarray, np.ndarray]:
         """
@@ -438,11 +438,11 @@ class BlocksStateManager(BaseStateManager):
         Returns:
             Tuple of (position, quaternion) for end-effector
         """
-        # For a top-down grasp the attachment_site sits GRASP_CONTACT_OFFSET above
-        # the contact centre (= block centre during pickup).  The same offset applies
-        # in reverse: to land block centre at target_z, the EE must be at target_z +
-        # GRASP_CONTACT_OFFSET.
-        place_position = np.array([target_x, target_y, target_z + GRASP_CONTACT_OFFSET])
+        # For a top-down grasp the attachment_site sits the gripper's contact offset
+        # above the contact centre (= block centre during pickup); the same offset
+        # lands the block centre at target_z.
+        offset = self.env.spec.gripper.contact_offset
+        place_position = np.array([target_x, target_y, target_z + offset])
 
         # Same downward orientation as pickup
         place_quaternion = np.array([0.0, 1.0, 0.0, 0.0])

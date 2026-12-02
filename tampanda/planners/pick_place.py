@@ -28,7 +28,8 @@ import numpy as np
 import mujoco
 from typing import Optional
 
-from tampanda.planners.grasp_planner import GraspPlanner, GraspCandidate, GRASP_CONTACT_OFFSET
+from tampanda.planners.cartesian import plan_cartesian
+from tampanda.planners.grasp_planner import GraspPlanner, GraspCandidate
 from tampanda.controllers.position_controller import ControllerStatus
 
 
@@ -144,18 +145,12 @@ class PickPlaceExecutor:
             self.env.execute_path(path, self.planner, step_size=self.approach_step_size)
             self.env.wait_idle(settle_steps=self.settle_steps)
 
-            # 2. Grasp descent (block not an obstacle)
+            # 2. Grasp descent along the approach axis (block not an obstacle)
             self.env.add_collision_exception(block_name)
-            path = self.planner.plan_to_pose(
-                cand.grasp_pos, cand.grasp_quat,
-                dt=0.005, max_iterations=self.max_plan_iters,
-            )
-            if path is None:
+            if not self._move_straight(cand.grasp_pos, cand.grasp_quat, self.grasp_step_size):
                 print("  grasp descent plan failed — next candidate")
                 self.env.remove_collision_exception(block_name)
                 continue
-            self.env.execute_path(path, self.planner, step_size=self.grasp_step_size)
-            self.env.wait_idle(settle_steps=self.settle_steps)
 
             # 3. Arm settle check + EE accuracy report
             self._wait_arm_settle()
@@ -172,19 +167,13 @@ class PickPlaceExecutor:
                 self.env.attach_object_to_ee(block_name)
 
             # 6. Lift
-            path = self.planner.plan_to_pose(
-                cand.lift_pos, cand.grasp_quat,
-                dt=0.005, max_iterations=self.max_plan_iters,
-            )
-            if path is None:
+            if not self._move_straight(cand.lift_pos, cand.grasp_quat, self.lift_step_size):
                 print("  lift plan failed — next candidate")
                 self.env.detach_object()
                 self.env.remove_collision_exception(block_name)
                 self.env.controller.open_gripper()
                 self._wait_gripper_open()
                 continue
-            self.env.execute_path(path, self.planner, step_size=self.lift_step_size)
-            self.env.wait_idle(settle_steps=self.settle_steps)
 
             self._last_grasp_quat = cand.grasp_quat.copy()
             print(f"  pick SUCCESS")
@@ -206,7 +195,7 @@ class PickPlaceExecutor:
 
         The EE descends to the position that puts the held block's centre at
         place_block_center + place_clearance above the target surface
-        (GRASP_CONTACT_OFFSET is added automatically).  After the gripper opens
+        (the gripper's contact offset is added automatically).  After the gripper opens
         physics settles the block the remaining clearance onto the surface.
 
         The kinematic attachment (if active) is released before the descent so
@@ -237,7 +226,7 @@ class PickPlaceExecutor:
 
         # EE position when block centre is at place_block_center + clearance
         ee_place = place_block_center.copy()
-        ee_place[2] += GRASP_CONTACT_OFFSET + place_clearance
+        ee_place[2] += self.env.spec.gripper.contact_offset + place_clearance
 
         ee_approach = ee_place.copy()
         ee_approach[2] += approach_height
@@ -264,16 +253,10 @@ class PickPlaceExecutor:
             self.env.detach_object()
 
         # 3. Descend to placement position
-        path = self.planner.plan_to_pose(
-            ee_place, ee_quat,
-            dt=0.005, max_iterations=self.max_plan_iters,
-        )
-        if path is None:
+        if not self._move_straight(ee_place, ee_quat, self.place_step_size):
             print("[PickPlaceExecutor] place descent plan failed")
             self._clear_exceptions(block_name, target_block_name)
             return False
-        self.env.execute_path(path, self.planner, step_size=self.place_step_size)
-        self.env.wait_idle(settle_steps=self.settle_steps)
 
         # 4. Open gripper, let physics settle the block onto the surface
         self.env.controller.open_gripper()
@@ -281,13 +264,7 @@ class PickPlaceExecutor:
 
         # 5. Retreat upward
         self._clear_exceptions(block_name, target_block_name)
-        path = self.planner.plan_to_pose(
-            ee_approach, ee_quat,
-            dt=0.005, max_iterations=self.max_plan_iters,
-        )
-        if path is not None:
-            self.env.execute_path(path, self.planner, step_size=self.retreat_step_size)
-            self.env.wait_idle(settle_steps=self.settle_steps)
+        self._move_straight(ee_approach, ee_quat, self.retreat_step_size)
 
         print("[PickPlaceExecutor] place SUCCESS")
         return True
@@ -295,6 +272,18 @@ class PickPlaceExecutor:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    def _move_straight(self, pos: np.ndarray, quat: np.ndarray, step_size: float) -> bool:
+        """Move the TCP on a straight line, or along an RRT path if the line is blocked or unreachable."""
+        path = plan_cartesian(self.env, pos, quat)
+        smooth = path is None
+        if path is None:
+            path = self.planner.plan_to_pose(pos, quat, dt=0.005, max_iterations=self.max_plan_iters)
+            if path is None:
+                return False
+        self.env.execute_path(path, self.planner, step_size=step_size, smooth=smooth)
+        self.env.wait_idle(settle_steps=self.settle_steps)
+        return True
 
     def _wait_arm_settle(self, max_steps: int = 500):
         """Spin until joint velocity is below arm_settle_vel (or timeout)."""
@@ -316,7 +305,14 @@ class PickPlaceExecutor:
                     started = True
             else:
                 if vel < self.gripper_stop_vel:
-                    return
+                    break
+        # a force-controlled gripper keeps ramping its force after the fingers stop
+        gripper = getattr(self.env, "gripper", None)
+        for _ in range(max_steps):
+            if gripper is None or gripper.settled:
+                return
+            self.env.controller.step()
+            self.env.step()
 
     def _wait_gripper_open(self, steps: int = 300):
         """Run physics for a fixed number of steps after opening the gripper."""

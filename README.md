@@ -8,9 +8,9 @@
 
 ## Features
 
-**Simulation & Control** — MuJoCo environments for the Franka Panda and a differential-drive mobile robot; collision detection, gravity compensation, position-based trajectory controller
+**Simulation & Control** — MuJoCo environments for the Franka Panda, the AgileX PiPER X and a differential-drive mobile robot; collision detection, gravity compensation, position-based trajectory controller, optional force-controlled gripper (`gripper_mode="force"`)
 
-**Planning** — IK via [MINK](https://github.com/kevinzakka/mink) (default) or a built-in analytical Franka solver (`FrankaEnvironment(..., ik_solver="frantik")`); RRT\* with path smoothing; geometry-aware grasp candidate ranking; A\* navigation with occupancy-grid obstacle inflation
+**Planning** — IK via [MINK](https://github.com/kevinzakka/mink) (default), a built-in analytical Franka solver (`ik_solver="frantik"`) or damped least squares (`ik_solver="dls"`, PiPER X); RRT\* with path smoothing; geometry-aware grasp candidate ranking; A\* navigation with occupancy-grid obstacle inflation
 
 **Manipulation** — `PickPlaceExecutor` for end-to-end pick-and-place with multi-candidate retry and kinematic object attachment; grasp candidates for unseen objects from segmented point clouds: `PointCloudGraspPlanner` (PCA box), `AntipodalGraspPlanner` (6-DOF, Ferrari-Canny ranking) and `GraspGenPlanner` (learned, remote GPU server)
 
@@ -81,6 +81,20 @@ with env.launch_viewer() as viewer:
 
 For interactive walkthroughs see [`notebooks/franka_getting_started.ipynb`](notebooks/franka_getting_started.ipynb) and [`notebooks/mobile_getting_started.ipynb`](notebooks/mobile_getting_started.ipynb).
 
+### Choosing the robot
+
+Robot-specific values (joints, home posture, gripper size, table layout) live in `tampanda/robots/` as a `RobotSpec`. Scene builders, grasp planners and the arm benchmarks take the robot as an argument:
+
+```python
+from tampanda import ArmSceneBuilder, GraspPlanner
+from tampanda.symbolic.domains.blocks.env_builder import make_blocks_builder
+
+env = make_blocks_builder("piperx").build_env(ik_solver="dls")   # PiperXEnvironment
+grasps = GraspPlanner(table_z=0.27, robot=env.spec)
+```
+
+The PiPER X stands on a pedestal at table height (z = 0.27); its model and the scripts that generate it are in `tampanda/environments/assets/agilex_piper_x/` and `tools/piper_x/`. Most arm examples and benchmarks accept `--robot piperx`. The tabletop domain relies on horizontal FRONT grasps, which the PiPER X reaches only far from its base, so it is mainly useful with the Panda.
+
 ## Examples
 
 All examples are in `examples/`. On macOS, use `mjpython` for anything that opens a viewer.
@@ -90,6 +104,7 @@ All examples are in `examples/`. On macOS, use `mjpython` for anything that open
 - `basic_rrt.py` — RRT\* between two joint configurations
 - `grasping_ik_planner.py`, `grasping_rrt_planner.py` — geometry-aware grasping with ranked candidates
 - `blocks_world_rrt.py` — pick two cubes onto a platform with `PickPlaceExecutor`
+- `ball_to_bin.py` — pick a ball and drop it into a bin (`--robot piperx`)
 
 **Arm — symbolic planning (TAMP)**
 
@@ -145,6 +160,7 @@ If you use TAMPanda in your research, please cite:
 
 - [MuJoCo](https://mujoco.org) (Google DeepMind) — physics engine
 - [MINK](https://github.com/kevinzakka/mink) (Kevin Zakka) — differential IK library
+- [agilexrobotics/agx_arm_urdf](https://github.com/agilexrobotics/agx_arm_urdf) (AgileX) — PiPER X meshes and kinematic parameters (MIT)
 - [FRANTIK](https://github.com/CoMMALab/frantik) (CoMMALab) — analytical Franka IK, ported to numpy in `tampanda/ik/frantik_ik.py` (Apache-2.0); algorithm by He & Liu, ICCMA 2021
 - [elpis-lab/ycb_dataset](https://github.com/elpis-lab/ycb_dataset) — YCB object assets
 - [kevinzakka/mujoco_scanned_objects](https://github.com/kevinzakka/mujoco_scanned_objects) — Google Scanned Objects assets

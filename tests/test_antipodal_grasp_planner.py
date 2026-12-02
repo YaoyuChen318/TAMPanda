@@ -4,6 +4,7 @@ import numpy as np
 
 from tampanda.planners.pointcloud_grasp_planner import AntipodalGraspPlanner
 from tampanda.planners.grasp_planner import GRASP_CONTACT_OFFSET, GraspType, quat_to_rotmat
+from tampanda.robots import PIPERX
 
 TABLE_Z = 0.27
 
@@ -67,6 +68,19 @@ def test_closing_axis_respects_gripper_width():
     planner = AntipodalGraspPlanner(table_z=TABLE_Z)
     assert planner.generate_candidates(_box([0.06, 0.06, 0.06])) == []
     assert len(planner.generate_candidates(_box([0.02, 0.02, 0.02]))) > 0
+
+
+def test_piperx_opening_and_finger_flips():
+    """A 9 cm cube fits the PiPER X gripper (10 cm) but not the Panda's (8 cm); flips come in pairs."""
+    cube = _box([0.045, 0.045, 0.045])
+    assert AntipodalGraspPlanner(table_z=TABLE_Z).generate_candidates(cube) == []
+    cands = AntipodalGraspPlanner(table_z=TABLE_Z, robot=PIPERX).generate_candidates(cube)
+    assert len(cands) > 0 and len(cands) % 2 == 0
+    for c, f in zip(cands[::2], cands[1::2]):
+        np.testing.assert_allclose(f.grasp_pos, c.grasp_pos)
+        assert abs(np.dot(f.grasp_quat, c.grasp_quat)) < 1e-9
+        contact = c.grasp_pos + quat_to_rotmat(c.grasp_quat)[:, 2] * PIPERX.gripper.contact_offset
+        assert np.linalg.norm(contact[:2] - np.array([0.4, 0.4])) < 0.05
 
 
 def test_obstacle_points_block_grasps():

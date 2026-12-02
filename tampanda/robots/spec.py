@@ -8,9 +8,22 @@ before any object).
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Tuple
+from typing import Dict, Tuple
 
 import numpy as np
+
+
+@dataclass(frozen=True)
+class HandBoxes:
+    """Boxes bounding the open hand, in the hand frame (AntipodalGraspPlanner collision model)."""
+
+    pad_z: Tuple[float, float]       # finger pad extent along the approach axis
+    pad_half_x: float
+    finger_y: Tuple[float, float]    # |y| extent of one open finger (inner face, outer side)
+    finger_z: Tuple[float, float]
+    finger_half_x: float
+    palm_half: Tuple[float, float]   # x, y half extents of the palm
+    palm_z: Tuple[float, float]
 
 
 @dataclass(frozen=True)
@@ -22,6 +35,26 @@ class GripperGeometry:
     contact_offset: float    # TCP -> finger pad centre along +Z
     fingertip_below: float   # TCP -> lowest finger point along +Z
     palm_depth: float        # finger pad centre -> palm face along -Z
+    max_force: float         # [N] per finger, used by the force-controlled gripper
+    hand_radius: float       # hand half thickness across the fingers, for table clearance
+    hand: HandBoxes
+
+
+@dataclass(frozen=True)
+class TabletopLayout:
+    """Where the blocks / tabletop domains put the table and their working area for this robot.
+
+    The table is ``table_symbolic.xml`` (top at z = 0.27), rotated 180 deg about z;
+    the domains place the working area at the table centre in x and against
+    its robot-facing edge in y, shifted by the offsets.
+    """
+
+    table_pos: Tuple[float, float]        # table body (x, y)
+    working_area: Tuple[float, float]     # (width_x, width_y) [m]
+    offset_x: float = 0.0
+    offset_y: float = 0.0
+    transport_height: float = 0.35        # TCP above the table while carrying (tabletop domain)
+    transport_quat: Tuple[float, ...] = (-0.5, 0.5, 0.5, 0.5)   # FRONT: approach +y, fingers along x
 
 
 @dataclass(frozen=True, eq=False)
@@ -41,8 +74,16 @@ class RobotSpec:
     bodies: Tuple[str, ...]            # all robot bodies, for collision checks and segmentation
     wrist_body: str                    # last arm link before the hand
     gripper: GripperGeometry
+    layout: TabletopLayout
     ik_solvers: Tuple[str, ...] = ("mink",)
-    # robot body pairs whose collision meshes overlap at every posture
+    grasp_lift_height: float = 0.20       # default lift after a grasp
+    grasp_table_clearance: float = 0.025  # fingertips above the table, covers IK + tracking error
+    # MuJoCo <option> overrides for the blocks / tabletop domain scenes
+    scene_options: Dict[str, str] = field(default_factory=dict)
+    # also try each grasp with the fingers swapped (rotated 180 deg about the
+    # approach axis): needed when the last joint cannot turn half a revolution
+    grasp_flip_fingers: bool = False
+    # robot body pairs whose collision hulls overlap; excluded from contacts in the base XML
     self_collision_ignore: frozenset = field(default_factory=frozenset)
 
     @property

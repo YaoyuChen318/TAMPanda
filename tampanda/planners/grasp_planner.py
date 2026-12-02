@@ -1,6 +1,6 @@
-"""Grasp pose planner for the Franka Panda gripper.
+"""Grasp pose planner for parallel grippers (dimensions from ``robot.gripper``).
 
-Gripper geometry reference (base_panda.xml):
+Panda reference (base_panda.xml):
   - attachment_site:        z = 0.0900 m in hand frame
   - fingertip_pad center:   z = 0.0584 (finger_base) + 0.04525 (pad_pos_z) = 0.1037 m
   - Effective contact offset from attachment_site along hand +Z: 0.0137 m
@@ -14,21 +14,18 @@ where R is the rotation matrix of the desired attachment_site orientation (bodyâ
 """
 
 import numpy as np
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import List, Optional
 
-from tampanda.robots import PANDA
+from tampanda.robots import PANDA, RobotSpec
 
-# Fingertip contact centre offset from attachment_site along hand +Z (metres).
+# Panda values; planners and executors use ``spec.gripper`` of their robot.
 GRASP_CONTACT_OFFSET: float = PANDA.gripper.contact_offset
-
-# Distance from attachment_site to the lowest finger geom bottom (metres).
 FINGER_TIP_BELOW: float = PANDA.gripper.fingertip_below
-
-# Hand capsule radius in body-Z / body-X directions (from hand_capsule geom).
-# Used for table-clearance checks in front-approach candidates.
-HAND_CAPSULE_RADIUS: float = 0.040
+HAND_CAPSULE_RADIUS: float = PANDA.gripper.hand_radius
+# palm stays this far above the object's top in top-down grasps
+_PALM_CLEARANCE: float = 0.008
 
 
 class GraspType(Enum):
@@ -86,6 +83,15 @@ class GraspCandidate:
     score:        float = 0.0
 
 
+def flip_fingers(c: "GraspCandidate") -> "GraspCandidate":
+    """The same grasp with the fingers swapped (hand rotated 180 deg about its approach axis)."""
+    w, x, y, z = c.grasp_quat
+    # q * (0, 0, 0, 1)
+    quat = np.array([-z, y, -x, w])
+    return replace(c, grasp_quat=quat, approach_pos=c.approach_pos.copy(),
+                   grasp_pos=c.grasp_pos.copy(), lift_pos=c.lift_pos.copy())
+
+
 def filter_reachable(candidates: List["GraspCandidate"], ik,
                      max_candidates: Optional[int] = None) -> List["GraspCandidate"]:
     """Keep candidates whose grasp and approach poses have an IK solution (needs ``ik.solve_all``)."""
@@ -116,22 +122,29 @@ class GraspPlanner:
     def __init__(
         self,
         approach_dist:        float = 0.12,
-        lift_height:          float = 0.20,
+        lift_height:          Optional[float] = None,
         table_z:              float = 0.27,
-        table_clearance:      float = 0.025,
+        table_clearance:      Optional[float] = None,
+        robot:                RobotSpec = PANDA,
     ):
         """
         Args:
             approach_dist:   Standoff distance (m) along âˆ’hand-Z from the grasp point.
-            lift_height:     How far above the grasp point to lift the object (m).
+            lift_height:     How far above the grasp point to lift the object (m);
+                             defaults to ``robot.grasp_lift_height``.
             table_z:         World Z coordinate of the table surface.
-            table_clearance: Minimum gap (m) between finger-tip bottom and table_z.
-                             Should exceed the expected IK position error (~0.025 m).
+            table_clearance: Minimum gap (m) between finger-tip bottom and table_z;
+                             defaults to ``robot.grasp_table_clearance``.
+            robot:           Robot whose gripper geometry is used.
         """
+        self.robot           = robot
+        self.gripper         = robot.gripper
+        self.MAX_GRIPPER_WIDTH = robot.gripper.max_opening
         self.approach_dist   = float(approach_dist)
-        self.lift_height     = float(lift_height)
+        self.lift_height     = float(robot.grasp_lift_height if lift_height is None else lift_height)
         self.table_z         = float(table_z)
-        self.table_clearance = float(table_clearance)
+        self.table_clearance = float(robot.grasp_table_clearance if table_clearance is None
+                                     else table_clearance)
 
     # ------------------------------------------------------------------
     # Public API
@@ -163,6 +176,8 @@ class GraspPlanner:
             if c is not None:
                 c.score = self._score(c, block_pos)
                 candidates.append(c)
+                if self.robot.grasp_flip_fingers:
+                    candidates.append(flip_fingers(c))
 
         candidates.sort(key=lambda c: c.score, reverse=True)
         return candidates
@@ -232,18 +247,27 @@ class GraspPlanner:
         # ---- grasp position ----------------------------------------------
         # Place attachment_site so the finger contact centre lands on block_pos.
         hand_z_world         = R[:, 2]
-        contact_offset_world = hand_z_world * GRASP_CONTACT_OFFSET
+        contact_offset_world = hand_z_world * self.gripper.contact_offset
         grasp_pos            = block_pos - contact_offset_world
 
+        # ---- palm clearance (top-down): pads no deeper than the palm allows -----
+        if gtype in (GraspType.TOP_DOWN_X, GraspType.TOP_DOWN_Y):
+            block_top_z = block_pos[2] + block_half_size[2]
+            min_contact_z = block_top_z - (self.gripper.palm_depth - _PALM_CLEARANCE)
+            contact_z = grasp_pos[2] + hand_z_world[2] * self.gripper.contact_offset
+            if contact_z < min_contact_z:
+                grasp_pos = grasp_pos.copy()
+                grasp_pos[2] += min_contact_z - contact_z
+
         # ---- finger-tip table-clearance floor (all top-down grasps) ----------
-        # Finger tips extend FINGER_TIP_BELOW metres below the attachment_site.
+        # Finger tips extend gripper.fingertip_below metres below the attachment_site.
         # If the IK error pushes the EE down, those tips can collide with the table.
         # Raise grasp_pos.z so that even with IK error there is table_clearance margin.
         if gtype in (GraspType.TOP_DOWN_X, GraspType.TOP_DOWN_Y):
-            min_grasp_z = self.table_z + FINGER_TIP_BELOW + self.table_clearance
+            min_grasp_z = self.table_z + self.gripper.fingertip_below + self.table_clearance
             if grasp_pos[2] < min_grasp_z:
                 # Check the raised contact point is still within the block.
-                raised_contact_z = min_grasp_z + hand_z_world[2] * GRASP_CONTACT_OFFSET
+                raised_contact_z = min_grasp_z + hand_z_world[2] * self.gripper.contact_offset
                 block_top_z = block_pos[2] + block_half_size[2]
                 if raised_contact_z > block_top_z - 0.005:
                     return None   # block too short to grasp without table collision
@@ -252,7 +276,7 @@ class GraspPlanner:
 
         # ---- table-clearance check for front approach --------------------
         if gtype == GraspType.FRONT:
-            min_safe_z = self.table_z + HAND_CAPSULE_RADIUS + 0.01
+            min_safe_z = self.table_z + self.gripper.hand_radius + 0.01
             if grasp_pos[2] < min_safe_z:
                 # Try to raise the grasp to just clear the table.
                 raise_z   = min_safe_z - grasp_pos[2]
