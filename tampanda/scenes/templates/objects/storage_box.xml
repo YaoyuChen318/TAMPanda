@@ -1,0 +1,8 @@
+<!-- Fixed open wooden box 20 x 24 x 5 cm inside, 8 mm walls; origin at the centre of the floor's underside -->
+<body pos="0 0 0">
+  <geom name="_floor"      type="box" size="0.108 0.128 0.004" pos="0      0      0.004" rgba="0.72 0.53 0.34 1" friction="0.5 0.004 0.0001" condim="4"/>
+  <geom name="_wall_right" type="box" size="0.004 0.128 0.025" pos="0.104  0      0.033" rgba="0.72 0.53 0.34 1" friction="0.5 0.004 0.0001" condim="4"/>
+  <geom name="_wall_left"  type="box" size="0.004 0.128 0.025" pos="-0.104 0      0.033" rgba="0.72 0.53 0.34 1" friction="0.5 0.004 0.0001" condim="4"/>
+  <geom name="_wall_front" type="box" size="0.100 0.004 0.025" pos="0      -0.124 0.033" rgba="0.72 0.53 0.34 1" friction="0.5 0.004 0.0001" condim="4"/>
+  <geom name="_wall_back"  type="box" size="0.100 0.004 0.025" pos="0      0.124  0.033" rgba="0.72 0.53 0.34 1" friction="0.5 0.004 0.0001" condim="4"/>
+</body>

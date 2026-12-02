@@ -29,6 +29,7 @@ WALL_TEMPLATE                 = TEMPLATES_DIR / "objects" / "wall.xml"
 PILLAR_TEMPLATE               = TEMPLATES_DIR / "objects" / "pillar.xml"
 BALL_TEMPLATE                 = TEMPLATES_DIR / "objects" / "ball.xml"
 BIN_TEMPLATE                  = TEMPLATES_DIR / "objects" / "bin.xml"
+STORAGE_BOX_TEMPLATE          = TEMPLATES_DIR / "objects" / "storage_box.xml"
 
 __all__ = [
     "SceneBuilder",
@@ -57,4 +58,5 @@ __all__ = [
     "PILLAR_TEMPLATE",
     "BALL_TEMPLATE",
     "BIN_TEMPLATE",
+    "STORAGE_BOX_TEMPLATE",
 ]
