@@ -161,6 +161,25 @@ def test_force_gripper_clamps_and_releases(robot):
     assert g.state == "open" and g.width > robot.gripper.max_opening - 0.01
 
 
+@pytest.mark.parametrize("force", [20.0, 40.0])
+def test_force_gripper_holds_still(robot, force):
+    """Fingers squeezing a lifted cube do not vibrate."""
+    env = make_env(robot, gripper_mode="force", grip_force=force)
+    c = working_centre(env)
+    env.set_object_pose("block_0", np.array([c[0] - 0.05, c[1], TABLE_Z + 0.021]))
+    env.reset_velocities()
+    env.rest(0.5)
+    assert executor(env, attach=False).pick("block_0", env.get_object_position("block_0"),
+                                            np.full(3, 0.02), np.array([1.0, 0, 0, 0]))
+    env.rest(1.0)
+    dof = [env.model.joint(j).dofadr[0] for j in robot.finger_joints]
+    fastest = 0.0
+    for _ in range(int(1.0 / env.model.opt.timestep)):
+        env.step()
+        fastest = max(fastest, np.abs(env.data.qvel[dof]).max())
+    assert env.gripper.state == "squeezing" and fastest < 0.002
+
+
 def test_force_gripper_object_slips_out(robot):
     """When the squeezed object is gone the fingers stop at the closed limit instead of crossing."""
     env = make_env(robot, gripper_mode="force", grip_force=40.0)

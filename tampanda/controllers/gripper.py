@@ -10,8 +10,8 @@ joint equality, so it is commanded with twice that force.  If the fingers
 close on nothing, or the object slips out, the gripper holds closed in
 position mode: in force mode the light fingers would be pushed far through
 their soft joint limit.  ``kd`` keeps a slipped finger slow enough that it
-stops within a few millimetres of the closed limit; above ~60 N s/m the
-explicitly integrated damping makes the held fingers jitter.
+stops within a few millimetres of the closed limit; it is capped in proportion
+to 1 / timestep, above that the held fingers jitter.
 """
 
 import numpy as np
@@ -26,7 +26,7 @@ class ForceGripper:
         self.close_speed = close_speed      # [m/s] opening rate while closing
         self.stall_gap = stall_gap
         self.ramp_time = ramp_time
-        self.kd = kd                        # [N s/m] damping in force mode
+        self.kd = min(kd, 0.2 / env.model.opt.timestep)    # [N s/m] damping in force mode
         self.empty_gap = empty_gap          # [m] finger travel left below which nothing is held
         m, a = env.model, env.gripper_ctrl
         self._joint = m.actuator_trnid[a, 0]
