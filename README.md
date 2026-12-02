@@ -95,6 +95,16 @@ grasps = GraspPlanner(table_z=0.27, robot=env.spec)
 
 The PiPER X stands on a pedestal at table height (z = 0.27); its model and the scripts that generate it are in `tampanda/environments/assets/agilex_piper_x/` and `tools/piper_x/`. Most arm examples and benchmarks accept `--robot piperx`. The tabletop domain relies on horizontal FRONT grasps, which the PiPER X reaches only far from its base, so it is mainly useful with the Panda.
 
+### Rendering and videos
+
+Camera images and videos can be drawn with MuJoCo's Filament renderer (needs `mujoco>=4.0` and Python 3.12). The interactive viewer, depth and segmentation always use the classic renderer.
+
+```python
+env = builder.build_env(rate=200.0, renderer="filament")   # default: "classic"
+with env.record("out.mp4", width=1920, height=1080, fps=30):
+    executor.pick("block_0", ...)
+```
+
 ## Examples
 
 All examples are in `examples/`. On macOS, use `mjpython` for anything that opens a viewer.

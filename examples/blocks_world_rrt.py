@@ -5,15 +5,18 @@ Uses PickPlaceExecutor for all grasping/placing so the main loop is clean.
 Usage::
 
     mjpython examples/blocks_world_rrt.py [--robot piperx]
+    python examples/blocks_world_rrt.py --record out.mp4 [--renderer filament]   # no viewer
 """
 
 import argparse
+import mujoco
 from pathlib import Path
 import time
 import numpy as np
 
 from tampanda import RRTStar, GraspPlanner
 from tampanda.planners import PickPlaceExecutor
+from tampanda.rendering import BACKENDS
 from tampanda.symbolic.domains.blocks import BlocksDomain, BlocksStateManager
 from tampanda.symbolic.domains.blocks.env_builder import make_blocks_builder
 
@@ -23,6 +26,8 @@ _OUTPUT_DIR = Path(__file__).parent / "blocks_output"
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--robot", choices=["panda", "piperx"], default="panda")
+    ap.add_argument("--record", metavar="MP4", help="record a video instead of opening the viewer")
+    ap.add_argument("--renderer", choices=BACKENDS, default="classic", help="renderer of the video")
     args = ap.parse_args()
 
     print("=" * 70)
@@ -31,7 +36,7 @@ def main():
 
     # ------------------------------------------------------------------ env
     print("\n1. Loading environment...")
-    env = make_blocks_builder(args.robot).build_env(rate=200.0)
+    env = make_blocks_builder(args.robot).build_env(rate=200.0, renderer=args.renderer)
 
     # ------------------------------------------------------------------ planner
     print("\n2. Initialising RRT* planner...")
@@ -104,11 +109,22 @@ def main():
     )
 
     # ------------------------------------------------------------------ viewer
-    with env.launch_viewer() as viewer:
+    if args.record:
+        cam = mujoco.MjvCamera()
+        cam.lookat[:] = [center_x - 0.1, center_y, domain.table_height + 0.1]
+        cam.distance, cam.azimuth, cam.elevation = 1.4, 140, -22
+        output = env.record(args.record, camera=cam)
+    else:
+        output = env.launch_viewer()
+
+    def running():
+        return bool(args.record) or output.is_running()
+
+    with output:
         print("\n5. Settling physics...")
         env.rest(2.0)
 
-        if not viewer.is_running():
+        if not running():
             return
 
         # ---- pick-and-place loop -----------------------------------------
@@ -131,7 +147,7 @@ def main():
                 print(f"  !! pick failed for {cube_name}, aborting demo")
                 break
 
-            if not viewer.is_running():
+            if not running():
                 return
 
             # Compute place position: block centre on top of platform
@@ -157,7 +173,7 @@ def main():
             if not ok:
                 print(f"  !! place failed for {cube_name}")
 
-            if not viewer.is_running():
+            if not running():
                 return
 
         # ------------------------------------------------------------------ verify
@@ -179,8 +195,9 @@ def main():
             print("  PARTIAL: goal may not be fully satisfied")
         print("=" * 70)
 
-        print("\nClose viewer to exit.")
-        while viewer.is_running():
+        if not args.record:
+            print("\nClose viewer to exit.")
+        while not args.record and running():
             env.step()
             time.sleep(0.01)
 

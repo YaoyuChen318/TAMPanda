@@ -13,6 +13,8 @@ from tampanda.ik.mink_ik import MinkIK
 from tampanda.ik.frantik_ik import FrantikIK
 from tampanda.controllers.gripper import ForceGripper
 from tampanda.controllers.position_controller import PositionController, ControllerStatus
+from tampanda.rendering import VideoRecorder
+from tampanda.rendering.renderer import check_backend
 from tampanda.utils.rate_limiter import RateLimiter
 
 
@@ -49,12 +51,17 @@ class ArmEnvironment(RobotArmEnvironment):
     Robot-robot contacts are ignored unless ``check_self_collision`` is set.
     ``gripper_mode="force"`` closes the gripper with ``grip_force`` newtons per
     finger (ForceGripper) instead of the position servo.
+    ``renderer`` ("classic" or "filament") draws camera RGB images and videos;
+    the interactive viewer, depth and segmentation always use the classic one.
     """
 
     check_self_collision = False
 
     def __init__(self, path: str, rate: float = 200.0, collision_bodies: Optional[List[str]] = None,
-                 ik_solver: str = "mink", gripper_mode: str = "position", grip_force: float = 20.0):
+                 ik_solver: str = "mink", gripper_mode: str = "position", grip_force: float = 20.0,
+                 renderer: str = "classic"):
+        self.renderer = check_backend(renderer)
+        self.recorder = None
         self.model = mujoco.MjModel.from_xml_path(path)
         self.data = mujoco.MjData(self.model)
         self._bind_robot()
@@ -143,6 +150,13 @@ class ArmEnvironment(RobotArmEnvironment):
         mujoco.mj_forward(self.model, self.data)
         return self.viewer
 
+    def record(self, path: str, **kwargs) -> VideoRecorder:
+        """Record the simulation to an mp4 until the returned recorder is closed."""
+        if self.recorder is not None:
+            self.recorder.close()
+        self.recorder = VideoRecorder(self, path, **kwargs)
+        return self.recorder
+
     def reset(self):
         self.data.ctrl[:] = self.initial_ctrl
         self.data.qpos[:] = self.initial_qpos
@@ -179,6 +193,8 @@ class ArmEnvironment(RobotArmEnvironment):
         self.sim_time += self.rate.dt
         if self.viewer is not None:
             self.viewer.sync()
+        if self.recorder is not None:
+            self.recorder.update()
         self.rate.sleep()
 
     def rest(self, duration: float):
@@ -631,6 +647,8 @@ class ArmEnvironment(RobotArmEnvironment):
 
     def close(self):
         """Close the environment and release resources."""
+        if self.recorder is not None:
+            self.recorder.close()
         if self.viewer is not None:
             self.viewer.close()
             self.viewer = None

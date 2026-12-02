@@ -3,6 +3,7 @@
 import cv2
 import mujoco
 import numpy as np
+from tampanda.rendering.renderer import check_backend, make_renderer
 from typing import Optional, List, Tuple, Dict, TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -25,7 +26,8 @@ class MujocoCamera:
         env: "BaseEnvironment",
         width: int = 640,
         height: int = 480,
-        default_excludes: Optional[List[str]] = None
+        default_excludes: Optional[List[str]] = None,
+        renderer: Optional[str] = None
     ):
         """
         Initialize camera utilities.
@@ -37,11 +39,15 @@ class MujocoCamera:
             default_excludes: Default patterns to exclude from segmentation
                              (e.g., robot parts, static scene). If None, uses
                              the robot bodies of ``env.spec`` (Panda if unset).
+            renderer: RGB renderer, "classic" or "filament" (default: ``env.renderer``).
+                      Depth and segmentation always use the classic one.
         """
         self.env = env
         self._width = width
         self._height = height
         self.renderer = None
+        self._backend = check_backend(renderer or getattr(env, "renderer", "classic"))
+        self._filament = None
         
         # Build object cache for segmentation
         if default_excludes is None:
@@ -134,7 +140,15 @@ class MujocoCamera:
             RGB image as numpy array with shape (height, width, 3) and dtype uint8
         """
         self._ensure_renderer(width, height)
-        
+
+        if self._backend == "filament":
+            if self._filament is None:
+                # same size as the depth images
+                self._filament = make_renderer(self.env.get_model(), self.renderer.height,
+                                               self.renderer.width, "filament")
+            self._filament.update_scene(self.env.get_data(), camera=camera_name)
+            return self._filament.render()
+
         # Disable depth rendering to get RGB
         self.renderer.disable_depth_rendering()
         
@@ -605,3 +619,6 @@ class MujocoCamera:
         if self.renderer is not None:
             self.renderer.close()
             self.renderer = None
+        if self._filament is not None:
+            self._filament.close()
+            self._filament = None
